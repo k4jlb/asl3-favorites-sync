@@ -590,7 +590,8 @@ case "$MODE" in
     if is_main; then
       [ -s "$DATA/peers-seen" ] && echo "Other nodes: $(cut -d' ' -f1 "$DATA/peers-seen" | tr '\n' ' ')"
     else
-      echo "Waiting:     $(grep -c . "$OUTBOX" 2>/dev/null || echo 0) change(s) made here, not yet taken in by the main node"
+      w=0; [ -f "$OUTBOX" ] && w=$(grep -c . "$OUTBOX")
+      echo "Waiting:     $w change(s) made here, not yet taken in by the main node"
       [ -f "$EXTRAS" ] && echo "Extras:      $(count_favs "$EXTRAS") (this node only, in $EXTRAS)"
     fi
     [ -f "$DATA/paused" ] && echo "PAUSED:      yes (sudo favorites-sync --resume to start again)"
