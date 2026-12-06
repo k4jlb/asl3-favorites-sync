@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.2 (2026-12-06)
+
+- Fix: the hourly / daily check did not start until the node was restarted.
+  The timer now also runs 2 minutes after it is switched on (install, update,
+  or `--every`), and from then on every hour or every 24 hours.
+
 ## 0.2.1 (2026-12-06)
 
 - `--status` showed the "Waiting" number twice when nothing was waiting. Fixed.
