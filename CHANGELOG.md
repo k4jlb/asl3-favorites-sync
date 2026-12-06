@@ -8,6 +8,8 @@
   updates replace), the synced list goes into `favorites.ini` next to it instead (AllScan
   reads that first), and StumpyWare is pointed at it too. The sample file is never changed.
 - Looks for the main node only on Linux machines of your own Tailscale account.
+- Lighter: when nothing changed, a sync only reads the main node's small info.json
+  (about 250 bytes) and stops; the list is downloaded only when it changed.
 
 ## 0.1.0 (2026-12-06)
 

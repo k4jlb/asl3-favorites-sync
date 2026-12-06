@@ -11,6 +11,9 @@ share one list), and with Supermon's.
   is 684972). You can change it later with one command.
 - The other nodes copy the main node's list **2 minutes after they start up**, then
   **every 15 minutes**.
+- **Light on the node:** nothing runs in the background between syncs. Each sync takes a
+  second or two, and when nothing changed it reads only a tiny file (about 250 bytes) from
+  the main node. The list itself (a few KB) is downloaded only when it changed.
 - The nodes find each other over **Tailscale**. The list is shared only with Tailscale and
   the node itself, never with the internet or your home network.
 - **Before every change, the node's own list is backed up** (the newest 30 are kept).
@@ -79,7 +82,7 @@ What it does, in order:
 Fingerprint (sha256) of `install-favorites-sync.sh` 0.1.1:
 
 ```
-d0a39c76b8de9e4637fc876ecc11718a72f86696bc437f5aa67e3d5cb9833e83
+517b633d4c4a6a36c5af449b9f26e86f31907e6ee6b87cf5569197f9777a1a0b
 ```
 
 Then reload the AllScan or StumpyWare page to see the list.

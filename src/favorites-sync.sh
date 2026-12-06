@@ -351,6 +351,12 @@ do_sync() {   # $1 = 1 for preview only
   msha=$(grep -o '"sha256":"[0-9a-f]*"' <<<"$info" | cut -d'"' -f4)
   dsha=$(grep -o '"desc_sha256":"[0-9a-f]*"' <<<"$info" | cut -d'"' -f4)
   mlist=$dir/master.ini; nlist=$dir/new.ini
+  # nothing changed on the main node since the last sync, and nothing changed here: stop after the small info.json
+  if [ "$preview" = 0 ] && [ -n "$msha" ] && [ -n "$CUR" ] && [ "$CUR" = "$list" ] \
+     && [ "$msha" = "$(cat "$DATA/last-master-sha" 2>/dev/null)" ] && [ "$dsha" = "$(cat "$DATA/last-desc-sha" 2>/dev/null)" ] \
+     && [ "$(sha256sum < "$CUR" | cut -d' ' -f1)" = "$(cat "$DATA/last-written-sha" 2>/dev/null)" ]; then
+    rm -rf "$dir"; result "Already matches main node $MASTER_NODE ($(count_favs "$CUR") favorites). Nothing downloaded."; return 0
+  fi
   if ! fetch "$h/favorites-sync/favorites.ini" 20 > "$mlist" || [ "$(sha256sum < "$mlist" | cut -d' ' -f1)" != "$msha" ]; then
     rm -rf "$dir"; result "Main node $MASTER_NODE ($h) answered, but its list did not download whole. Kept the current list."; return 0
   fi
@@ -398,6 +404,8 @@ do_sync() {   # $1 = 1 for preview only
   fi
   keys "$mlist" > "$DATA/last-master-keys"
   keys "$list" > "$DATA/last-written-keys"
+  printf '%s\n' "$msha" > "$DATA/last-master-sha"; printf '%s\n' "$dsha" > "$DATA/last-desc-sha"
+  sha256sum < "$list" | cut -d' ' -f1 > "$DATA/last-written-sha"
   rm -rf "$dir"
   publish "$list"
   result "$n"
@@ -447,7 +455,7 @@ case "$MODE" in
   set-master) need_root
     [[ $ARG =~ ^[0-9]{3,7}$ ]] || { echo "Type the main node number after --set-master, for example: sudo favorites-sync --set-master 684972"; exit 1; }
     if grep -q '^MASTER_NODE=' "$CONF" 2>/dev/null; then sed -i "s/^MASTER_NODE=.*/MASTER_NODE=$ARG/" "$CONF"; else echo "MASTER_NODE=$ARG" >> "$CONF"; fi
-    rm -f "$DATA/master-host" "$DATA/last-master-keys" "$DATA/last-written-keys"
+    rm -f "$DATA/master-host" "$DATA/last-master-keys" "$DATA/last-written-keys" "$DATA/last-master-sha"
     MASTER_NODE=$ARG
     echo "Main node is now $ARG."
     do_sync 0 ;;
@@ -462,7 +470,7 @@ case "$MODE" in
     case "$f" in */descriptions-*) t=$SWP/favorites-desc.txt ;; *) resolve_list || { echo "No list file found."; exit 1; }; t=$LIST ;; esac
     backup "$t" before-restore
     put_in_place "$f" "$t" && mkdir -p "$DATA" && : > "$DATA/paused"
-    rm -f "$DATA/last-master-keys" "$DATA/last-written-keys"   # so --resume does not take the old favorites for ones added by hand
+    rm -f "$DATA/last-master-keys" "$DATA/last-written-keys" "$DATA/last-master-sha"   # so --resume does not take the old favorites for ones added by hand
     echo "Put back $f into $t."
     echo "Copying is now PAUSED so it is not overwritten. Start again with: sudo favorites-sync --resume" ;;
 esac

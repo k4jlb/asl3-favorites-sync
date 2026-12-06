@@ -75,6 +75,7 @@ echo "4. second sync changes nothing"
 n1=$(ls "$F/var/lib/favorites-sync/backups" | wc -l)
 out=$(frun)
 check "says already matches" 'grep -q "Already matches" <<<"$out"'
+check "only info.json was read (list not downloaded)" 'grep -q "Nothing downloaded" <<<"$out"'
 check "no new backup" '[ "$(ls "$F/var/lib/favorites-sync/backups" | wc -l)" = "$n1" ]'
 
 echo "5. favorite added by hand on the follower is kept"
@@ -115,6 +116,7 @@ cp "$T/m.bak" "$M/var/www/html/allscan/favorites.ini"; mrun >/dev/null
 
 echo "9. half download is refused"
 echo 'label[] = "x"' >> "$M/var/www/html/favorites-sync/favorites.ini"   # file no longer matches its sha256
+sed -i 's/"sha256":"[0-9a-f]*"/"sha256":"0000"/' "$M/var/www/html/favorites-sync/info.json"   # and info.json says it changed
 out=$(frun 2>&1)
 check "refused" 'grep -q "did not download whole" <<<"$out"'
 mrun >/dev/null; rm -f "$M/var/www/html/favorites-sync/info.json"; mrun >/dev/null
