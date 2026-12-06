@@ -28,7 +28,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac
 
-VERSION="0.1.0"
+VERSION="0.1.1"
 MARK="favorites-sync-installer-v1"
 DEFAULT_MASTER=684972
 BIN=/usr/local/sbin/favorites-sync
@@ -100,7 +100,7 @@ emit_bin() { cat <<'FS_EOF_BIN'
 #!/bin/bash
 # favorites-sync-installer-v1
 # ======================================================================
-#  ASL3 Favorites Sync - the part that runs on the node (version 0.1.0)
+#  ASL3 Favorites Sync - the part that runs on the node (version 0.1.1)
 #
 #  Every node shares its own favorites list on its Tailscale address
 #  (http://<tailscale-ip>/favorites-sync/). A node that is not the main
@@ -117,7 +117,7 @@ emit_bin() { cat <<'FS_EOF_BIN'
 #
 #  ASL3 Favorites Sync - Copyright (C) 2026 K4JLB - GPL-3.0-or-later
 # ======================================================================
-VERSION="0.1.0"
+VERSION="0.1.1"
 R=${FS_ROOT:-}                       # tests run the whole thing inside a folder
 CONF=${FS_CONF:-$R/etc/favorites-sync.conf}
 EXTRAS=$R/etc/favorites-sync/extras.ini
@@ -169,7 +169,8 @@ result() { mkdir -p "$DATA"; printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*
 
 # ----------------------------------------------------------------------
 #  Which favorites file this node uses (the same file AllScan and
-#  StumpyWare show). Prints the path; "NEW:path" when it must be made.
+#  StumpyWare show). Prints the path; "NEW:path" when it must be made;
+#  "MOVE:path" when the list in use is AllScan's sample file (see resolve_list).
 # ----------------------------------------------------------------------
 app_dir() {   # AllScan's web folder (StumpyWare looks for it the same way)
   local d
@@ -181,12 +182,24 @@ app_dir() {   # AllScan's web folder (StumpyWare looks for it the same way)
   done
   return 1
 }
+# AllScan's sample list as it ships (StumpyWare's test): it is not anyone's list
+untouched_sample() {
+  local f=$1
+  grep -q '=== SELECT ===' "$f" 2>/dev/null || return 1
+  [ "$(grep -c '^[[:space:]]*label\[\]' "$f" 2>/dev/null)" -ge 20 ] || return 1
+  [ "$(grep -c '^\[' "$f")" = 1 ] && grep -q '^\[general\]' "$f" || return 1
+  ls "$(dirname "$f")"/favorites*before-edit* >/dev/null 2>&1 && return 1
+  return 0
+}
 find_list() {
   local p ad ed f
   # 1. StumpyWare names the shared list in favorites-file.txt (when AllScan is also installed)
   if [ -f "$SWP/favorites-file.txt" ]; then
     p=$(head -c 600 "$SWP/favorites-file.txt" | tr -d '\r\n')
-    if [[ $p =~ ^/[A-Za-z0-9._/-]+\.ini$ ]] && [[ $p != *..* ]] && [ -f "$R$p" ]; then printf '%s' "$R$p"; return 0; fi
+    if [[ $p =~ ^/[A-Za-z0-9._/-]+\.ini$ ]] && [[ $p != *..* ]] && [ -f "$R$p" ]; then
+      if [ "$(basename "$p")" = favorites-Sample.ini ]; then printf 'MOVE:%s' "$R$p"; else printf '%s' "$R$p"; fi
+      return 0
+    fi
   fi
   # 2. AllScan: favorites.ini in its folder, then the supermon one, then /etc/allscan (AllScan's own order)
   if ad=$(app_dir); then
@@ -199,6 +212,8 @@ find_list() {
       [ "$(basename "$f")" = favorites-Sample.ini ] && continue
       printf '%s' "$f"; return 0
     done
+    # only AllScan's sample file: if the owner has edited it, it is their list
+    if [ -f "$ad/favorites-Sample.ini" ] && ! untouched_sample "$ad/favorites-Sample.ini"; then printf 'MOVE:%s' "$ad/favorites-Sample.ini"; return 0; fi
     printf 'NEW:%s' "$ad/favorites.ini"; return 0   # AllScan reads favorites.ini first
   fi
   # 3. StumpyWare's built-in panel on its own
@@ -209,6 +224,33 @@ find_list() {
   # 4. Supermon on its own
   [ -f "$R/var/www/html/supermon/favorites.ini" ] && { printf '%s' "$R/var/www/html/supermon/favorites.ini"; return 0; }
   return 1
+}
+
+# Sets LIST (the file to write), CUR (the list in use now; empty if none) and FROMSAMPLE.
+# AllScan's favorites-Sample.ini is never written: AllScan's updates replace it. When it is the
+# list in use, the synced list goes into favorites.ini in the same folder (AllScan reads that
+# first), and StumpyWare's pointer is moved to it (the same choice StumpyWare's installer makes).
+resolve_list() {
+  local r
+  r=$(find_list) || return 1
+  LIST=$r CUR=$r FROMSAMPLE=""
+  case "$r" in
+    NEW:*) LIST=${r#NEW:} CUR="" ;;
+    MOVE:*) FROMSAMPLE=${r#MOVE:}; LIST=$(dirname "$FROMSAMPLE")/favorites.ini
+            if [ -f "$LIST" ]; then CUR=$LIST; else CUR=$FROMSAMPLE; fi ;;
+  esac
+  return 0
+}
+point_stumpyware() {   # after favorites.ini was made next to the sample file
+  local p
+  [ -n "$FROMSAMPLE" ] && [ -f "$SWP/favorites-file.txt" ] || return 0
+  p=$(head -c 600 "$SWP/favorites-file.txt" | tr -d '\r\n')
+  [ "$R$p" = "$FROMSAMPLE" ] || return 0
+  backup "$SWP/favorites-file.txt" stumpyware-pointer
+  printf '%s\n' "${LIST#$R}" > "$SWP/favorites-file.txt.tmp" && chmod --reference="$SWP/favorites-file.txt" "$SWP/favorites-file.txt.tmp" 2>/dev/null
+  chown --reference="$SWP/favorites-file.txt" "$SWP/favorites-file.txt.tmp" 2>/dev/null
+  mv -f "$SWP/favorites-file.txt.tmp" "$SWP/favorites-file.txt"
+  printf ' StumpyWare now uses %s too.' "${LIST#$R}"
 }
 
 # ----------------------------------------------------------------------
@@ -278,14 +320,22 @@ publish() {
 # ----------------------------------------------------------------------
 #  Finding the main node on Tailscale
 # ----------------------------------------------------------------------
-fetch() { curl -fsS --max-time "${2:-8}" "http://$1" 2>/dev/null; }
+# Plain http on the Tailscale address. A node whose Apache sends every http page to https (like a
+# VPS set up that way) is followed there; its certificate is made for its name, not for the
+# 100.x address, so it is not checked (-k). That is safe here: Tailscale already encrypts and
+# checks both ends, and the list itself is checked against the sha256 in info.json.
+fetch() { curl -fsSL -k --max-redirs 3 --proto-redir =http,https --max-time "${2:-8}" "http://$1" 2>/dev/null; }
 info_node() { grep -o '"node":"[0-9]*"' | head -1 | tr -dc '0-9'; }
 peers() {
   if [ -n "${FS_TEST_PEERS:-}" ]; then printf '%s\n' $FS_TEST_PEERS; return; fi
   command -v tailscale >/dev/null 2>&1 || return 0
   local me
   me=$(tailscale ip -4 2>/dev/null | head -1)
-  tailscale status 2>/dev/null | awk -v me="$me" '$1 ~ /^100\./ && $1 != me && $0 !~ /offline/ { print $1 }' | head -60
+  # only Linux machines of the same Tailscale account as this node (not shared-in nodes of other people)
+  tailscale status 2>/dev/null | awk -v me="$me" '
+    $1 == me { owner = $3; next }
+    $1 ~ /^100\./ && $0 !~ /offline/ && $4 == "linux" { ip[++n] = $1; who[n] = $3 }
+    END { for (i = 1; i <= n; i++) if (owner == "" || who[i] == owner) print ip[i] }' | head -60
 }
 find_master() {   # prints host[:port] of the main node
   local h c
@@ -381,20 +431,20 @@ put_in_place() {   # $1 new content, $2 target; same owner and mode as before, s
 }
 
 do_sync() {   # $1 = 1 for preview only
-  local preview=${1:-0} list new=0 h dir info msha dsha mlist mdesc nlist ndesc kept n
+  local preview=${1:-0} list h dir info msha dsha mlist mdesc nlist ndesc kept n
   [ -n "$MASTER_NODE" ] && [ -n "$THIS_NODE" ] || { result "Not set up: no main node or no node number in $CONF"; return 1; }
-  list=$(find_list) || { result "No favorites list found (AllScan, StumpyWare or Supermon). Nothing done."; return 1; }
-  case "$list" in NEW:*) list=${list#NEW:}; new=1 ;; esac
+  resolve_list || { result "No favorites list found (AllScan, StumpyWare or Supermon). Nothing done."; return 1; }
+  list=$LIST
   if [ -f "$DATA/paused" ] && [ "$preview" = 0 ]; then
-    [ "$new" = 0 ] && publish "$list"
+    [ -n "$CUR" ] && publish "$CUR"
     result "Paused: not copying from main node $MASTER_NODE (sudo favorites-sync --resume to start again)"; return 0
   fi
   if [ "$THIS_NODE" = "$MASTER_NODE" ]; then
-    [ "$preview" = 0 ] && [ "$new" = 0 ] && publish "$list"
-    result "This is the main node ($THIS_NODE). It shares its list ($list) with the others."; return 0
+    [ "$preview" = 0 ] && [ -n "$CUR" ] && publish "$CUR"
+    result "This is the main node ($THIS_NODE). It shares its list (${CUR:-none yet}) with the others."; return 0
   fi
   wait_for_tailscale || { result "Tailscale is not up. Kept the current list."; return 0; }
-  h=$(find_master) || { result "Could not reach main node $MASTER_NODE on Tailscale. Kept the current list."; [ "$preview" = 0 ] && [ "$new" = 0 ] && publish "$list"; return 0; }
+  h=$(find_master) || { result "Could not reach main node $MASTER_NODE on Tailscale. Kept the current list."; [ "$preview" = 0 ] && [ -n "$CUR" ] && publish "$CUR"; return 0; }
   dir=$(mktemp -d)
   info=$(fetch "$h/favorites-sync/info.json")
   msha=$(grep -o '"sha256":"[0-9a-f]*"' <<<"$info" | cut -d'"' -f4)
@@ -407,10 +457,11 @@ do_sync() {   # $1 = 1 for preview only
     rm -rf "$dir"; result "Main node $MASTER_NODE's list is empty or cannot be read. Kept the current list."; return 0
   fi
   if [ "$preview" = 1 ]; then
-    local cur=$list; [ "$new" = 1 ] && cur=/dev/null
+    local cur=${CUR:-/dev/null}
     say "Main node $MASTER_NODE found at $h with $(count_favs "$mlist") favorites."
-    say "This node's list: $list$([ "$new" = 1 ] && echo ' (not there yet, would be made)')"
-    local only=""; [ "$new" = 0 ] && only=$(pairs "$cur" "$EXSEC" | awk -F'\t' 'NR==FNR { k[$1] = 1; next } !($1 in k)' <(keys "$mlist") -)
+    say "This node's list: $list$([ "$CUR" != "$list" ] && echo ' (not there yet, would be made)')"
+    [ -n "$FROMSAMPLE" ] && [ "$CUR" = "$FROMSAMPLE" ] && say "(Now the list is in AllScan's sample file $FROMSAMPLE. That file is left as it is.)"
+    local only=""; [ -n "$CUR" ] && only=$(pairs "$cur" "$EXSEC" | awk -F'\t' 'NR==FNR { k[$1] = 1; next } !($1 in k)' <(keys "$mlist") -)
     if [ -n "$only" ]; then
       say "On this node but not on the main node ($(grep -c . <<<"$only")):"
       cut -f2 <<<"$only" | sed -E 's/^[^=]*=[[:space:]]*"?//; s/"[[:space:]]*$//; s/^/    /'
@@ -418,14 +469,19 @@ do_sync() {   # $1 = 1 for preview only
     if [ -f "$EXTRAS" ] && [ "$(count_favs "$EXTRAS")" -gt 0 ]; then say "Extras kept on this node: $(count_favs "$EXTRAS") (in $EXTRAS)"; fi
     rm -rf "$dir"; return 0
   fi
-  kept=$(build_new "$mlist" "$list" "$nlist")
+  kept=$(build_new "$mlist" "$CUR" "$nlist")
   if ! valid_ini "$nlist"; then rm -rf "$dir"; result "The new list could not be read back. Kept the current list."; return 1; fi
-  if [ "$new" = 0 ] && cmp -s "$nlist" "$list"; then
+  if [ "$CUR" = "$list" ] && cmp -s "$nlist" "$list"; then
     n="Already matches main node $MASTER_NODE ($(count_favs "$list") favorites)."
   else
-    backup "$list" favorites
-    put_in_place "$nlist" "$list" || { rm -rf "$dir"; result "Could not write $list. Kept the current list."; return 1; }
+    [ -n "$CUR" ] && backup "$CUR" favorites
+    if [ ! -e "$list" ] && [ -n "$CUR" ]; then   # made next to the old list: same owner and mode as it
+      cp -p "$CUR" "$list.favorites-sync.tmp" && put_in_place "$nlist" "$list.favorites-sync.tmp" && mv -f "$list.favorites-sync.tmp" "$list"
+    else
+      put_in_place "$nlist" "$list"
+    fi || { rm -rf "$dir"; result "Could not write $list. Kept the current list."; return 1; }
     n="Copied main node $MASTER_NODE's list ($(count_favs "$list") favorites) into $list. Old list backed up in $BK."
+    n="$n$(point_stumpyware)"
   fi
   [ -n "$kept" ] && n="$n Kept $(grep -c . <<<"$kept") favorite(s) added on this node as extras."
   # StumpyWare's own descriptions
@@ -457,8 +513,9 @@ case "$MODE" in
         if [ "$THIS_NODE" = "$MASTER_NODE" ]; then echo "This is the main node ($THIS_NODE)."; exit 0; fi
         if h=$(find_master); then echo "Main node $MASTER_NODE is at $h"; else echo "Main node $MASTER_NODE was not found on Tailscale."; exit 1; fi ;;
   keep-local) need_root   # used once by the installer: favorites only on this node become extras
-    list=$(find_list) || { echo "No favorites list found."; exit 1; }
-    case "$list" in NEW:*) echo "This node has no list yet."; exit 0 ;; esac
+    resolve_list || { echo "No favorites list found."; exit 1; }
+    [ -n "$CUR" ] || { echo "This node has no list yet."; exit 0; }
+    list=$CUR
     h=$(find_master) || { echo "Could not reach main node $MASTER_NODE."; exit 1; }
     dir=$(mktemp -d); fetch "$h/favorites-sync/favorites.ini" 20 > "$dir/m.ini" || { rm -rf "$dir"; echo "Could not download the main node's list."; exit 1; }
     only=$(pairs "$list" "$EXSEC" | awk -F'\t' 'NR==FNR { k[$1] = 1; next } !($1 in k)' <(keys "$dir/m.ini") -)
@@ -477,8 +534,11 @@ case "$MODE" in
     echo "This node:   ${THIS_NODE:-not set}"
     echo "Main node:   ${MASTER_NODE:-not set}$([ "$THIS_NODE" = "$MASTER_NODE" ] && echo ' (this one)')"
     [ -n "$MASTER_HOST" ] && echo "Main node address (typed): $MASTER_HOST"
-    l=$(find_list) && echo "List file:   ${l#NEW:}" || echo "List file:   none found"
-    [ -f "${l#NEW:}" ] && echo "Favorites:   $(count_favs "${l#NEW:}")"
+    if resolve_list; then
+      echo "List file:   $LIST"
+      [ -n "$CUR" ] && [ "$CUR" != "$LIST" ] && echo "             (in use now: $CUR; the first sync makes $LIST)"
+      [ -n "$CUR" ] && echo "Favorites:   $(count_favs "$CUR")"
+    else echo "List file:   none found"; fi
     [ -f "$EXTRAS" ] && echo "Extras:      $(count_favs "$EXTRAS") (in $EXTRAS)"
     [ -f "$DATA/paused" ] && echo "PAUSED:      yes (sudo favorites-sync --resume to start again)"
     echo "Last run:    $(cat "$DATA/last-result" 2>/dev/null || echo never)"
@@ -498,7 +558,7 @@ case "$MODE" in
       echo "To put one back:  sudo favorites-sync --restore NAME"; exit 0
     fi
     f=$BK/$(basename "$ARG"); [ -f "$f" ] || { echo "No backup called $ARG"; exit 1; }
-    case "$f" in */descriptions-*) t=$SWP/favorites-desc.txt ;; *) t=$(find_list) || { echo "No list file found."; exit 1; }; t=${t#NEW:} ;; esac
+    case "$f" in */descriptions-*) t=$SWP/favorites-desc.txt ;; *) resolve_list || { echo "No list file found."; exit 1; }; t=$LIST ;; esac
     backup "$t" before-restore
     put_in_place "$f" "$t" && mkdir -p "$DATA" && : > "$DATA/paused"
     rm -f "$DATA/last-master-keys" "$DATA/last-written-keys"   # so --resume does not take the old favorites for ones added by hand
@@ -641,14 +701,21 @@ else
 fi
 
 # the favorites list AllScan / StumpyWare use (the same search the sync program does)
-TMPBIN=$(mktemp); emit_bin | sed "s/0.1.0/$VERSION/" > "$TMPBIN"
+TMPBIN=$(mktemp); emit_bin | sed "s/0.1.1/$VERSION/" > "$TMPBIN"
 TMPCONF=$(mktemp)
 trap 'rm -f "$TMPBIN" "$TMPCONF"' EXIT
-LIST=$(FS_CONF=$TMPCONF bash "$TMPBIN" --status 2>/dev/null | sed -n 's/^List file:   //p')
+STATUS=$(FS_CONF=$TMPCONF bash "$TMPBIN" --status 2>/dev/null)
+LIST=$(sed -n 's/^List file:   //p' <<<"$STATUS")
+INUSE=$(sed -n 's/.*(in use now: \(.*\); the first sync makes.*/\1/p' <<<"$STATUS")
 case "$LIST" in
   ""|"none found") die "No favorites list was found. Install AllScan or StumpyWare first (they make the list)." ;;
 esac
-[ -f "$LIST" ] && note "Favorites list: $LIST ($(grep -c '^[[:space:]]*cmd' "$LIST") favorites)" || note "Favorites list: $LIST (not there yet; it will be made)"
+if [ -n "$INUSE" ]; then
+  note "Favorites list in use now: $INUSE ($(grep -c '^[[:space:]]*cmd' "$INUSE") favorites)"
+  note "That is AllScan's sample file, which AllScan's updates replace. The synced list goes in"
+  note "$LIST instead (AllScan reads it first; StumpyWare is pointed at it too). The sample file is left as it is."
+elif [ -f "$LIST" ]; then note "Favorites list: $LIST ($(grep -c '^[[:space:]]*cmd' "$LIST") favorites)"
+else note "Favorites list: $LIST (not there yet; it will be made)"; fi
 
 # the main node
 if [ -z "$MASTER" ] && [ -f "$CONF" ]; then MASTER=$(sed -n 's/^MASTER_NODE=\([0-9]*\)$/\1/p' "$CONF" | head -1); fi
@@ -718,7 +785,10 @@ say ""
 say "Installing:"
 # a safety copy of the list as it is now, before anything else
 mkdir -p "$BK/install-$STAMP"
-[ -f "$LIST" ] && cp -p "$LIST" "$BK/install-$STAMP/" && note "your list as it is now: $BK/install-$STAMP/$(basename "$LIST")"
+for f in "$LIST" "$INUSE"; do
+  [ -n "$f" ] && [ -f "$f" ] && cp -p "$f" "$BK/install-$STAMP/" && note "your list as it is now: $BK/install-$STAMP/$(basename "$f")"
+done
+[ -f /var/lib/connect-lookup/panel/favorites-file.txt ] && cp -p /var/lib/connect-lookup/panel/favorites-file.txt "$BK/install-$STAMP/"
 [ -f /var/lib/connect-lookup/panel/favorites-desc.txt ] && cp -p /var/lib/connect-lookup/panel/favorites-desc.txt "$BK/install-$STAMP/"
 CHANGED=1
 

@@ -76,10 +76,10 @@ What it does, in order:
    them on this node** as extras. Type **y** to keep them, or press Enter to let the main
    node's list replace them (they stay in the backup).
 
-Fingerprint (sha256) of `install-favorites-sync.sh` 0.1.0:
+Fingerprint (sha256) of `install-favorites-sync.sh` 0.1.1:
 
 ```
-3da805297c31a24af29dc453a132029948b83cce88534e2b29f0af8078940648
+d0a39c76b8de9e4637fc876ecc11718a72f86696bc437f5aa67e3d5cb9833e83
 ```
 
 Then reload the AllScan or StumpyWare page to see the list.
@@ -173,7 +173,10 @@ The same one your apps show, found the way they find it:
 2. AllScan's own order: `favorites.ini` in its folder, then Supermon's, then `/etc/allscan/`.
 3. StumpyWare's own list (`/var/lib/connect-lookup/panel/favorites.ini`) when AllScan is not there.
 
-AllScan's sample file (`favorites-Sample.ini`) is never written.
+AllScan's sample file (`favorites-Sample.ini`) is never written, because AllScan's updates
+replace it. If that is the list a node uses now, the synced list goes into `favorites.ini`
+in the same folder (AllScan reads it first), and StumpyWare's pointer is moved to it, so
+both apps still show one list. The sample file is left as it is.
 
 ## License
 

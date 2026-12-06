@@ -221,14 +221,22 @@ publish() {
 # ----------------------------------------------------------------------
 #  Finding the main node on Tailscale
 # ----------------------------------------------------------------------
-fetch() { curl -fsS --max-time "${2:-8}" "http://$1" 2>/dev/null; }
+# Plain http on the Tailscale address. A node whose Apache sends every http page to https (like a
+# VPS set up that way) is followed there; its certificate is made for its name, not for the
+# 100.x address, so it is not checked (-k). That is safe here: Tailscale already encrypts and
+# checks both ends, and the list itself is checked against the sha256 in info.json.
+fetch() { curl -fsSL -k --max-redirs 3 --proto-redir =http,https --max-time "${2:-8}" "http://$1" 2>/dev/null; }
 info_node() { grep -o '"node":"[0-9]*"' | head -1 | tr -dc '0-9'; }
 peers() {
   if [ -n "${FS_TEST_PEERS:-}" ]; then printf '%s\n' $FS_TEST_PEERS; return; fi
   command -v tailscale >/dev/null 2>&1 || return 0
   local me
   me=$(tailscale ip -4 2>/dev/null | head -1)
-  tailscale status 2>/dev/null | awk -v me="$me" '$1 ~ /^100\./ && $1 != me && $0 !~ /offline/ { print $1 }' | head -60
+  # only Linux machines of the same Tailscale account as this node (not shared-in nodes of other people)
+  tailscale status 2>/dev/null | awk -v me="$me" '
+    $1 == me { owner = $3; next }
+    $1 ~ /^100\./ && $0 !~ /offline/ && $4 == "linux" { ip[++n] = $1; who[n] = $3 }
+    END { for (i = 1; i <= n; i++) if (owner == "" || who[i] == owner) print ip[i] }' | head -60
 }
 find_master() {   # prints host[:port] of the main node
   local h c

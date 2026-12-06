@@ -160,6 +160,20 @@ U=$T/untouched; mkapp "$U"; rm -f "$U/var/lib/connect-lookup/panel/favorites-fil
 printf 'MASTER_NODE=684972\nTHIS_NODE=684971\n' > "$U/etc/favorites-sync.conf"
 check "untouched sample counts as no list" 'FS_ROOT=$U bash "$BIN" --preview | grep -q "not there yet" && ! FS_ROOT=$U bash "$BIN" --preview | grep -q "S 1"'
 
+echo "12c. main node whose Apache sends http to https (self-signed certificate)"
+if command -v openssl >/dev/null; then
+  openssl req -x509 -newkey rsa:2048 -nodes -keyout "$T/k.pem" -out "$T/c.pem" -days 1 -subj "/CN=vm1585.example" >/dev/null 2>&1
+  HP=$((PORT + 1)); SP=$((PORT + 2))
+  python3 -I tests/https-redirect-server.py "$M/var/www/html" $HP $SP "$T/c.pem" "$T/k.pem" & SRV2=$!
+  sleep 1
+  H=$T/httpsfollower; mkapp "$H"
+  printf '[general]\nlabel[] = "x 11111"\ncmd[] = "rpt cmd %%node%% ilink 3 11111"\n' > "$H/var/www/html/allscan/favorites.ini"
+  printf 'MASTER_NODE=684972\nTHIS_NODE=684971\n' > "$H/etc/favorites-sync.conf"
+  out=$(FS_TEST_PEERS="127.0.0.1:$HP" FS_ROOT=$H bash "$BIN" 2>&1)
+  check "followed the redirect and copied the list" 'grep -q "Copied main node" <<<"$out" && grep -q 33333 "$H/var/www/html/allscan/favorites.ini"'
+  kill $SRV2 2>/dev/null
+else echo "  (skipped: no openssl)"; fi
+
 echo "13. status works"
 check "status" 'frun --status | grep -q "Main node:   684972"'
 

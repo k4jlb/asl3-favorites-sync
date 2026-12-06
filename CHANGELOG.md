@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.1 (2026-12-06)
+
+- Works with a main node whose Apache sends every http page to https (like the VPS):
+  the redirect is followed over Tailscale. (0.1.0 said "Could not reach main node".)
+- When the list in use is AllScan's sample file (`favorites-Sample.ini`, which AllScan's
+  updates replace), the synced list goes into `favorites.ini` next to it instead (AllScan
+  reads that first), and StumpyWare is pointed at it too. The sample file is never changed.
+- Looks for the main node only on Linux machines of your own Tailscale account.
+
 ## 0.1.0 (2026-12-06)
 
 First version.
