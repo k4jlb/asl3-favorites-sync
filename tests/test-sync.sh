@@ -139,6 +139,27 @@ printf 'MASTER_NODE=684972\nTHIS_NODE=684974\n' > "$S/etc/favorites-sync.conf"
 FS_ROOT=$S bash "$BIN" >/dev/null
 check "panel list made" 'grep -q 33333 "$S/var/lib/connect-lookup/panel/favorites.ini"'
 
+echo "12b. list in AllScan's sample file (edited by the owner), StumpyWare pointing at it"
+X=$T/sample; mkapp "$X"
+printf '[general]\nlabel[] = "Mine 44444"\ncmd[] = "rpt cmd %%node%% ilink 3 44444"\n' > "$X/var/www/html/allscan/favorites-Sample.ini"
+echo "/var/www/html/allscan/favorites-Sample.ini" > "$X/var/lib/connect-lookup/panel/favorites-file.txt"
+printf 'MASTER_NODE=684972\nTHIS_NODE=684973\n' > "$X/etc/favorites-sync.conf"
+xs=$(cat "$X/var/www/html/allscan/favorites-Sample.ini")
+out=$(FS_ROOT=$X bash "$BIN" --status)
+check "status names favorites.ini and the sample in use" 'grep -q "List file:   $X/var/www/html/allscan/favorites.ini" <<<"$out" && grep -q "in use now: .*favorites-Sample.ini" <<<"$out"'
+out=$(FS_ROOT=$X bash "$BIN" --preview)
+check "preview lists 44444 from the sample" 'grep -q "Mine 44444" <<<"$out"'
+FS_ROOT=$X bash "$BIN" --keep-local >/dev/null
+FS_ROOT=$X bash "$BIN" >/dev/null
+check "favorites.ini made with main list + 44444" 'grep -q 33333 "$X/var/www/html/allscan/favorites.ini" && grep -q 44444 "$X/var/www/html/allscan/favorites.ini"'
+check "sample file not touched" '[ "$(cat "$X/var/www/html/allscan/favorites-Sample.ini")" = "$xs" ]'
+check "StumpyWare pointer moved to favorites.ini" 'grep -qx "/var/www/html/allscan/favorites.ini" "$X/var/lib/connect-lookup/panel/favorites-file.txt"'
+check "second run matches" 'FS_ROOT=$X bash "$BIN" | grep -q "Already matches"'
+U=$T/untouched; mkapp "$U"; rm -f "$U/var/lib/connect-lookup/panel/favorites-file.txt"
+{ printf '[general]\nlabel[] = " === SELECT ==="\ncmd[] = " "\n'; for i in $(seq 1 25); do printf 'label[] = "S %s"\ncmd[] = "rpt cmd %%node%% ilink 3 5%04d"\n' $i $i; done; } > "$U/var/www/html/allscan/favorites-Sample.ini"
+printf 'MASTER_NODE=684972\nTHIS_NODE=684971\n' > "$U/etc/favorites-sync.conf"
+check "untouched sample counts as no list" 'FS_ROOT=$U bash "$BIN" --preview | grep -q "not there yet" && ! FS_ROOT=$U bash "$BIN" --preview | grep -q "S 1"'
+
 echo "13. status works"
 check "status" 'frun --status | grep -q "Main node:   684972"'
 
