@@ -28,7 +28,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac
 
-VERSION="0.2.1"
+VERSION="0.2.2"
 MARK="favorites-sync-installer-v1"
 DEFAULT_MASTER=684972
 BIN=/usr/local/sbin/favorites-sync
@@ -109,7 +109,7 @@ emit_bin() { cat <<'FS_EOF_BIN'
 #!/bin/bash
 # favorites-sync-installer-v1
 # ======================================================================
-#  ASL3 Favorites Sync - the part that runs on the node (version 0.2.1)
+#  ASL3 Favorites Sync - the part that runs on the node (version 0.2.2)
 #
 #  Keeps the favorites list the same on all your nodes, both ways.
 #  The main node (a setting) starts the list: a new node first takes the
@@ -129,7 +129,7 @@ emit_bin() { cat <<'FS_EOF_BIN'
 #
 #  ASL3 Favorites Sync - Copyright (C) 2026 K4JLB - GPL-3.0-or-later
 # ======================================================================
-VERSION="0.2.1"
+VERSION="0.2.2"
 R=${FS_ROOT:-}                       # tests run the whole thing inside a folder
 CONF=${FS_CONF:-$R/etc/favorites-sync.conf}
 EXTRAS=$R/etc/favorites-sync/extras.ini
@@ -761,13 +761,17 @@ FS_EOF_UNIT
 }
 emit_timer() { cat <<'FS_EOF_TIMER'
 # favorites-sync-installer-v1
-# ASL3 Favorites Sync: once 2 minutes after start-up, then once an hour.
+# ASL3 Favorites Sync: once 2 minutes after start-up (and 2 minutes after install
+# or a change of how often), then once an hour.
 # Change how often with:  sudo favorites-sync --every 6h   (or 30min, 1d ...)
 [Unit]
 Description=ASL3 Favorites Sync timer
 
 [Timer]
 OnBootSec=2min
+# OnActiveSec starts the clock when the timer is switched on, so it does not
+# have to wait for a reboot to run the first time.
+OnActiveSec=2min
 OnUnitActiveSec=1h
 RandomizedDelaySec=2min
 Persistent=false
@@ -921,7 +925,7 @@ else
 fi
 
 # the favorites list AllScan / StumpyWare use (the same search the sync program does)
-TMPBIN=$(mktemp); emit_bin | sed "s/0.2.1/$VERSION/" > "$TMPBIN"
+TMPBIN=$(mktemp); emit_bin | sed "s/0.2.2/$VERSION/" > "$TMPBIN"
 TMPCONF=$(mktemp)
 trap 'rm -f -- "$TMPBIN" "$TMPCONF"' EXIT
 STATUS=$(FS_CONF=$TMPCONF bash "$TMPBIN" --status 2>/dev/null)
