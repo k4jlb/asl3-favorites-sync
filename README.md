@@ -27,6 +27,15 @@ share one list), and with Supermon's.
 It installs with **one pasted line** and removes with one line. It never edits
 `rpt.conf`, AllScan's or StumpyWare's program files, or Apache's own settings.
 
+## The order matters: main node FIRST
+
+> **1. Install on your MAIN node first.** That is the node you use all the time and keep
+> your favorites on (for Jerry: 684972). It becomes the master list. Installing there does
+> not change its favorites; it only starts sharing them.
+>
+> **2. Then install on each other node, one at a time,** and point it at that main node
+> (type the main node's number when asked). Those nodes then copy the main node's favorites.
+
 ## Good to know first
 
 - **Add, change and delete favorites on the main node.** On the other nodes, a favorite
@@ -38,10 +47,15 @@ It installs with **one pasted line** and removes with one line. It never edits
 
 - ASL3 nodes with **AllScan** or **StumpyWare** (or Supermon) already installed.
 - **Tailscale** on every node, all logged in to your tailnet.
-- Install on the **main node first** (it only starts sharing; its list is not changed),
-  then on the other nodes, one at a time.
+- The main node gets installed **first** (see *The order matters* above).
 
 ## Quick install (one line)
+
+Use this same line on every node, **main node first**:
+
+- **On the main node:** type the main node's own number for **both** questions.
+- **On each other node:** type that node's number, then the **main node's** number
+  (or press Enter for 684972).
 
 Log in to the node with SSH, then paste this line and press Enter:
 

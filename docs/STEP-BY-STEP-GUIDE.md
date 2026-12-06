@@ -1,7 +1,8 @@
 # Step by step: first install
 
-Do the **main node first** (it only starts sharing its list; its list is not changed).
-Then one other node, check it, then the rest, one at a time.
+**Order:** first your **main node** (the node you use all the time and keep your favorites
+on; it becomes the master list). Then the other nodes, one at a time, each pointed at that
+main node. Installing on the main node does not change its favorites; it only starts sharing them.
 
 ## 1. On the main node (for example 684972)
 
