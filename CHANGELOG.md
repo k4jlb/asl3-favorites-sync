@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1 (2026-12-06)
+
+- `--status` showed the "Waiting" number twice when nothing was waiting. Fixed.
+
 ## 0.2.0 (2026-12-06)
 
 - **Two-way sync.** The main node starts the list; after that a favorite added, deleted
