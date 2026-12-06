@@ -101,10 +101,10 @@ What it does, in order:
 4. Asks *Install on node ...?* Type **y**. The installer asks once more (the same
    question about how often, then *Install now?*). Type **y**.
 
-Fingerprint (sha256) of `install-favorites-sync.sh` 0.2.0:
+Fingerprint (sha256) of `install-favorites-sync.sh` 0.2.1:
 
 ```
-fcf06c8793265a502af4b44082425496f9e3ffe9573d535928f12832e219e6a3
+0be52faeb26bebfcdf20769f35dc79d29b23b59f8c80dff664bc81421780910d
 ```
 
 Then reload the AllScan or StumpyWare page to see the list.

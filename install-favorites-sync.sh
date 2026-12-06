@@ -28,7 +28,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac
 
-VERSION="0.2.0"
+VERSION="0.2.1"
 MARK="favorites-sync-installer-v1"
 DEFAULT_MASTER=684972
 BIN=/usr/local/sbin/favorites-sync
@@ -109,7 +109,7 @@ emit_bin() { cat <<'FS_EOF_BIN'
 #!/bin/bash
 # favorites-sync-installer-v1
 # ======================================================================
-#  ASL3 Favorites Sync - the part that runs on the node (version 0.2.0)
+#  ASL3 Favorites Sync - the part that runs on the node (version 0.2.1)
 #
 #  Keeps the favorites list the same on all your nodes, both ways.
 #  The main node (a setting) starts the list: a new node first takes the
@@ -129,7 +129,7 @@ emit_bin() { cat <<'FS_EOF_BIN'
 #
 #  ASL3 Favorites Sync - Copyright (C) 2026 K4JLB - GPL-3.0-or-later
 # ======================================================================
-VERSION="0.2.0"
+VERSION="0.2.1"
 R=${FS_ROOT:-}                       # tests run the whole thing inside a folder
 CONF=${FS_CONF:-$R/etc/favorites-sync.conf}
 EXTRAS=$R/etc/favorites-sync/extras.ini
@@ -698,7 +698,8 @@ case "$MODE" in
     if is_main; then
       [ -s "$DATA/peers-seen" ] && echo "Other nodes: $(cut -d' ' -f1 "$DATA/peers-seen" | tr '\n' ' ')"
     else
-      echo "Waiting:     $(grep -c . "$OUTBOX" 2>/dev/null || echo 0) change(s) made here, not yet taken in by the main node"
+      w=0; [ -f "$OUTBOX" ] && w=$(grep -c . "$OUTBOX")
+      echo "Waiting:     $w change(s) made here, not yet taken in by the main node"
       [ -f "$EXTRAS" ] && echo "Extras:      $(count_favs "$EXTRAS") (this node only, in $EXTRAS)"
     fi
     [ -f "$DATA/paused" ] && echo "PAUSED:      yes (sudo favorites-sync --resume to start again)"
@@ -920,7 +921,7 @@ else
 fi
 
 # the favorites list AllScan / StumpyWare use (the same search the sync program does)
-TMPBIN=$(mktemp); emit_bin | sed "s/0.2.0/$VERSION/" > "$TMPBIN"
+TMPBIN=$(mktemp); emit_bin | sed "s/0.2.1/$VERSION/" > "$TMPBIN"
 TMPCONF=$(mktemp)
 trap 'rm -f -- "$TMPBIN" "$TMPCONF"' EXIT
 STATUS=$(FS_CONF=$TMPCONF bash "$TMPBIN" --status 2>/dev/null)
