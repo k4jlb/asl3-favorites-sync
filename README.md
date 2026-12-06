@@ -11,9 +11,7 @@ share one list), and with Supermon's.
   is 684972). You can change it later with one command.
 - The other nodes copy the main node's list **2 minutes after they start up**, then
   **every 15 minutes**.
-- **Light on the node:** nothing runs in the background between syncs. Each sync takes a
-  second or two, and when nothing changed it reads only a tiny file (about 250 bytes) from
-  the main node. The list itself (a few KB) is downloaded only when it changed.
+- **Light on the node:** nothing runs in the background between syncs (see *How light it is*).
 - The nodes find each other over **Tailscale**. The list is shared only with Tailscale and
   the node itself, never with the internet or your home network.
 - **Before every change, the node's own list is backed up** (the newest 30 are kept).
@@ -38,6 +36,33 @@ It installs with **one pasted line** and removes with one line. It never edits
 >
 > **2. Then install on each other node, one at a time,** and point it at that main node
 > (type the main node's number when asked). Those nodes then copy the main node's favorites.
+
+## How light it is
+
+Nothing runs all the time. There is **no background program**; only a small systemd
+timer that wakes the sync up **2 minutes after start-up, then every 15 minutes**.
+
+- Each sync takes a second or two, then it stops.
+- When nothing changed, it reads one tiny file from the main node (about 250 bytes,
+  over Tailscale) and stops. That is about **25 KB a day**.
+- Only when the main node's list changed does it download the list (a few KB).
+- The main node does nothing extra: its web server just hands out that tiny file and
+  the list when a node asks.
+
+## Coming next: two-way sync (version 0.2.0, not in this version yet)
+
+In this version only the main node's changes spread. Version 0.2.0 will make it two-way:
+
+1. **The main node starts the list.** When a node joins, it first gets the main node's
+   list, so all nodes start out the same.
+2. **After that, a change on any node spreads to all of them.** Add, delete or rename a
+   favorite on any node, and within about 15 to 30 minutes every node has the change.
+3. **Deleted means deleted.** Each node sends only what you changed, not its whole list,
+   so an old copy on another node can never bring a deleted favorite back.
+4. **The main node is the post office.** It collects the changes from the other nodes
+   and passes them on. If it is off, each node keeps its changes and sends them later.
+5. **If two nodes change the same favorite at the same time, the main node's change wins.**
+6. It stays just as light: the same timer, and nothing is downloaded when nothing changed.
 
 ## Good to know first
 
