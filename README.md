@@ -1,81 +1,79 @@
 # ASL3 Favorites Sync
 
-Keeps the **favorites list the same on all your AllStarLink 3 (ASL3) nodes**. Built by K4JLB.
+Keeps the **favorites list the same on all your AllStarLink 3 (ASL3) nodes**, both ways.
+Built by K4JLB.
 
-In plain words: you keep your favorites on one node, the **main node**. Your other nodes
-copy that list by themselves, so a favorite you add on the main node shows up on all of
-them. It works with the favorites list that **AllScan** and **StumpyWare** show (they
-share one list), and with Supermon's.
-
-- **You pick the main node.** You type its node number when you install (the usual answer
-  is 684972). You can change it later with one command.
-- The other nodes copy the main node's list **2 minutes after they start up**, then
-  **every 15 minutes**.
-- **Light on the node:** nothing runs in the background between syncs (see *How light it is*).
-- The nodes find each other over **Tailscale**. The list is shared only with Tailscale and
-  the node itself, never with the internet or your home network.
-- **Before every change, the node's own list is backed up** (the newest 30 are kept).
-- **Main node off or out of reach?** Nothing changes. The node keeps the list it has.
-- **Extras:** a node can keep a few favorites of its own. Favorites you add by hand on a
-  node that is not the main node are kept as that node's extras, and they stay at the
-  bottom of its list after every sync. Delete one there and it stays deleted.
-- StumpyWare's own descriptions (typed in its *Change a favorite* box) are copied too.
-- A main-node list that comes in empty or broken is refused, so a mistake on the main
-  node cannot wipe the other nodes.
-- Favorites with the main node's number written in them (`rpt cmd 684972 ilink 3 ...`)
-  are changed to `%node%`, so each node connects itself, not the main node.
-
-It installs with **one pasted line** and removes with one line. It never edits
-`rpt.conf`, AllScan's or StumpyWare's program files, or Apache's own settings.
+In plain words: you pick one **main node**. Its favorites list is the starting list for
+all your nodes. After that, **add, delete or rename a favorite on any node, and all your
+nodes get the change**. It works with the favorites list that **AllScan** and
+**StumpyWare** show (on your nodes they share one list), and with Supermon's.
 
 ## The order matters: main node FIRST
 
-> **1. Install on your MAIN node first.** That is the node you use all the time and keep
-> your favorites on (for Jerry: 684972). It becomes the master list. Installing there does
-> not change its favorites; it only starts sharing them.
+> **1. Install on your MAIN node first.** That is the node you use all the time (for
+> Jerry: 684972). Its favorites list becomes the starting list for all your nodes. It
+> is not replaced.
 >
 > **2. Then install on each other node, one at a time,** and point it at that main node
-> (type the main node's number when asked). Those nodes then copy the main node's favorites.
+> (type the main node's number when asked). Each one first takes the main node's list.
+> From then on, they all stay in step.
 
-## How light it is
+## How it works
 
-Nothing runs all the time. There is **no background program**; only a small systemd
-timer that wakes the sync up **2 minutes after start-up, then every 15 minutes**.
-
-- Each sync takes a second or two, then it stops.
-- When nothing changed, it reads one tiny file from the main node (about 250 bytes,
-  over Tailscale) and stops. That is about **25 KB a day**.
-- Only when the main node's list changed does it download the list (a few KB).
-- The main node does nothing extra: its web server just hands out that tiny file and
-  the list when a node asks.
-
-## Coming next: two-way sync (version 0.2.0, not in this version yet)
-
-In this version only the main node's changes spread. Version 0.2.0 will make it two-way:
-
-1. **The main node starts the list.** When a node joins, it first gets the main node's
-   list, so all nodes start out the same.
+1. **The main node starts the list.** When a node joins, its list is replaced by the
+   main node's list. Its old list is saved first.
 2. **After that, a change on any node spreads to all of them.** Add, delete or rename a
-   favorite on any node, and within about 15 to 30 minutes every node has the change.
-3. **Deleted means deleted.** Each node sends only what you changed, not its whole list,
-   so an old copy on another node can never bring a deleted favorite back.
-4. **The main node is the post office.** It collects the changes from the other nodes
-   and passes them on. If it is off, each node keeps its changes and sends them later.
-5. **If two nodes change the same favorite at the same time, the main node's change wins.**
-6. It stays just as light: the same timer, and nothing is downloaded when nothing changed.
+   favorite on any node (in AllScan or StumpyWare, as usual), and every node gets it.
+3. **Deleted means deleted.** Each node sends only what you changed on it, not its whole
+   list, so an old copy on another node can never bring a deleted favorite back.
+4. **The main node is the post office.** It collects the changes from the other nodes,
+   adds them to its list, and the other nodes copy that list. If the main node is off,
+   each node keeps its changes and sends them when it is back. Nothing is lost.
+5. **If two nodes change the same favorite at the same time, the main node wins.**
+6. **A backup is made before every change** (the newest 30 are kept on each node).
+7. **Something wrong? Nothing changes.** Main node out of reach, an empty list, or a half
+   download: the node keeps the list it has.
+8. **Favorites for one node only** are possible too (see *Extras* below). They are never
+   sent to the other nodes.
+9. StumpyWare's own descriptions (typed in its *Change a favorite* box) are copied from
+   the main node to the others.
+10. Favorites with the main node's number written in them (`rpt cmd 684972 ilink 3 ...`)
+    are changed to `%node%`, so each node connects itself, not the main node.
 
-## Good to know first
+## How often, and how light it is
 
-- **Add, change and delete favorites on the main node.** On the other nodes, a favorite
-  that came from the main node comes back at the next sync if you delete it there.
-- Every node shares its own list, so any node can become the main node later.
-- The main node's list is **never** changed by this add-on.
+You choose when you install:
+
+- **Every hour** (the usual choice), or
+- **Every 24 hours**.
+
+It also checks once, 2 minutes after a node starts up.
+
+- There is **no background program**. A small timer wakes it up; it works for about a
+  second and stops.
+- When nothing changed, a check reads one tiny file from the main node (about 250 bytes).
+  With hourly checks that is about **6 KB a day**. The list itself (a few KB) is only
+  downloaded when something changed.
+- With hourly checks, a change usually reaches all nodes within an hour or two. To send
+  one right away, see *Sync right now* below.
+
+Change how often later, on each node:
+
+```
+sudo favorites-sync --every hourly
+```
+
+or
+
+```
+sudo favorites-sync --every daily
+```
 
 ## Before you install
 
 - ASL3 nodes with **AllScan** or **StumpyWare** (or Supermon) already installed.
 - **Tailscale** on every node, all logged in to your tailnet.
-- The main node gets installed **first** (see *The order matters* above).
+- All your nodes on the **same version** of Favorites Sync (update the main node first).
 
 ## Quick install (one line)
 
@@ -93,24 +91,46 @@ read -rp "This node's number: " N; read -rp "Main node number [684972]: " M; M=$
 
 What it does, in order:
 
-1. Asks for **this node's number**, then the **main node's number** (press Enter for 684972).
+1. Asks for **this node's number**, then the **main node's number**.
 2. Downloads the installer into `/tmp` and prints its fingerprint. Compare it with the
    fingerprint below.
-3. Runs the look-only check, which changes nothing. On a node that is not the main node,
-   it finds the main node and lists any favorites that are on this node but not on the
-   main node.
-4. Asks *Install on node ...?* Type **y** to go on. The installer asks once more.
-5. If this node has favorites the main node does not have, it asks whether to **keep
-   them on this node** as extras. Type **y** to keep them, or press Enter to let the main
-   node's list replace them (they stay in the backup).
+3. **Step 1 and 2 of the installer change nothing.** It asks **how often** to check (type
+   **1** for every hour or **2** for every 24 hours; Enter = every hour), finds the main
+   node, and tells you in plain words what installing will do on this node, including
+   any favorites that are only on this node (they go away, but stay in the saved copy).
+4. Asks *Install on node ...?* Type **y**. The installer asks once more (the same
+   question about how often, then *Install now?*). Type **y**.
 
-Fingerprint (sha256) of `install-favorites-sync.sh` 0.1.1:
+Fingerprint (sha256) of `install-favorites-sync.sh` 0.2.0:
 
 ```
-517b633d4c4a6a36c5af449b9f26e86f31907e6ee6b87cf5569197f9777a1a0b
+fcf06c8793265a502af4b44082425496f9e3ffe9573d535928f12832e219e6a3
 ```
 
 Then reload the AllScan or StumpyWare page to see the list.
+
+Want to keep the favorites that are only on this node (for this node only)? Add
+`--keep-mine` to the end of the line, after the last `$M`.
+
+## Sync right now
+
+Run this on the node where you made the change:
+
+```
+sudo favorites-sync --now
+```
+
+Then on the main node:
+
+```
+sudo favorites-sync --now
+```
+
+Then (if you don't want to wait) on each other node:
+
+```
+sudo favorites-sync --now
+```
 
 ## See how it is doing
 
@@ -118,38 +138,34 @@ Then reload the AllScan or StumpyWare page to see the list.
 sudo favorites-sync --status
 ```
 
-Sync right now (instead of waiting up to 15 minutes):
+On the main node it also lists the other nodes it can see. On the other nodes it shows how
+many changes made there are still waiting for the main node.
 
-```
-sudo favorites-sync
-```
-
-See what a sync would change, without changing anything:
+See what a sync would do, without changing anything:
 
 ```
 sudo favorites-sync --preview
 ```
 
-## Change the main node
+## Extras: favorites for one node only
 
-Run this on **each** node that is not the main node, with the new main node's number in
-place of 684972:
-
-```
-sudo favorites-sync --set-master 684972
-```
-
-## Favorites for one node only (extras)
-
-The easy way: add the favorite in AllScan or StumpyWare on that node. It is kept as an extra.
-
-Or type them in the extras file (same layout as AllScan's `favorites.ini`, two lines each):
+Type them in this file on that node (same layout as AllScan's `favorites.ini`, two lines
+each). They go at the end of that node's list and are never sent to other nodes:
 
 ```
 sudo nano /etc/favorites-sync/extras.ini
 ```
 
-## Stop copying for a while
+## Change the main node
+
+Run this on **every** node (the new main node too), with the new main node's number in
+place of 684972. Changes not yet sent to the old main node are dropped:
+
+```
+sudo favorites-sync --set-master 684972
+```
+
+## Stop syncing for a while
 
 ```
 sudo favorites-sync --pause
@@ -167,28 +183,49 @@ See [ROLLBACK.md](ROLLBACK.md).
 
 ## Update
 
-Run the quick install line again. Your settings, extras and backups are kept.
+Run the quick install line again, **main node first**. Your settings, extras and backups
+are kept. It asks the how-often question again (Enter keeps every hour).
 
-## Remove
+## Remove (uninstall)
 
-**DO NOT RUN NOW** (only when you want to remove Favorites Sync; your favorites list stays as it is):
+Removing it from one node does not touch your other nodes. If you remove it from the
+**main node**, the other nodes stop getting changes (they keep their lists).
+
+**DO NOT RUN NOW** (removes Favorites Sync; this node's favorites list stays as it is now):
 
 ```
 sudo bash /tmp/install-favorites-sync.sh --uninstall
 ```
 
-(If `/tmp` was emptied by a reboot, download the installer again first, as in the quick install line.)
+**DO NOT RUN NOW** (removes Favorites Sync AND puts back this node's favorites list as it
+was before you first installed it; the list as it is now is saved first):
+
+```
+sudo bash /tmp/install-favorites-sync.sh --uninstall --put-back
+```
+
+(If `/tmp` was emptied by a reboot, download the installer again first:)
+
+```
+cd /tmp && curl -fLO https://raw.githubusercontent.com/k4jlb/asl3-favorites-sync/main/install-favorites-sync.sh
+```
+
+What remove takes away: the sync program, its timer, its web server setting and its
+shared folder, and its settings file. What it keeps: your favorites list, the backups
+(`/var/lib/favorites-sync/backups`, `/var/backups/favorites-sync`) and the extras
+(`/etc/favorites-sync`). Add `--delete-data` to delete those too.
 
 ## What it adds to your node
 
 | Path | What it is |
 | --- | --- |
 | `/usr/local/sbin/favorites-sync` | the sync program |
-| `/etc/systemd/system/favorites-sync.timer` and `.service` | runs it 2 minutes after start-up, then every 15 minutes |
+| `/etc/systemd/system/favorites-sync.timer` and `.service` | the hourly (or daily) check, and 2 minutes after start-up |
 | `/etc/favorites-sync.conf` | this node's number and the main node's number |
 | `/etc/favorites-sync/extras.ini` | favorites for this node only |
-| `/var/lib/favorites-sync/backups/` | backups of the list, newest 30 kept |
-| `/var/www/html/favorites-sync/` | this node's shared list (Tailscale only) |
+| `/var/lib/favorites-sync/` | backups (newest 30) and what it needs to remember |
+| `/var/backups/favorites-sync/` | the list as it was at each install |
+| `/var/www/html/favorites-sync/` | this node's shared list and changes (Tailscale only) |
 | `/etc/apache2/conf-available/favorites-sync.conf` | lets only Tailscale and the node itself read that folder |
 | `/var/log/favorites-sync.log` | what each sync did |
 
@@ -205,6 +242,13 @@ AllScan's sample file (`favorites-Sample.ini`) is never written, because AllScan
 replace it. If that is the list a node uses now, the synced list goes into `favorites.ini`
 in the same folder (AllScan reads it first), and StumpyWare's pointer is moved to it, so
 both apps still show one list. The sample file is left as it is.
+
+## If a node's changes do not reach the others
+
+On the main node, `sudo favorites-sync --status` lists the other nodes it can see. If a
+node is missing there, the main node cannot reach that node's web server over Tailscale
+(port 80 or 443). That node still gets the main node's changes; only its own changes
+cannot be collected.
 
 ## License
 

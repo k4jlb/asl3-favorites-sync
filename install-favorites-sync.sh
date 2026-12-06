@@ -2,12 +2,12 @@
 # ======================================================================
 #  ASL3 Favorites Sync - installer for AllStarLink 3 (ASL3) nodes
 #
-#  Keeps the favorites list the same on all your nodes. You pick one
-#  main node (you type its number). The other nodes copy its list over
-#  Tailscale when they start up and every 15 minutes. Each node backs
-#  up its own list first, and can keep a few extras of its own. If the
-#  main node cannot be reached, the list is left as it is.
-#  Built by K4JLB.
+#  Keeps the favorites list the same on all your nodes, both ways.
+#  You pick one main node (you type its number): its list is the starting
+#  list. After that, a favorite added, deleted or renamed on any node
+#  reaches all of them, over Tailscale. It checks once an hour (or once
+#  a day, your choice). A backup is made before every change. If the main
+#  node cannot be reached, nothing is changed. Built by K4JLB.
 #
 #  Install:     sudo bash install-favorites-sync.sh YOURNODE
 #  Check only:  sudo bash install-favorites-sync.sh YOURNODE --check
@@ -15,7 +15,7 @@
 #
 #  It never edits rpt.conf, AllScan's or StumpyWare's program files, or
 #  Apache's own settings. It only adds its own files (listed by --check)
-#  and, on nodes that are not the main node, changes the favorites list.
+#  and changes the favorites list itself (after a backup).
 #
 #  ASL3 Favorites Sync - Copyright (C) 2026 K4JLB
 #  This program is free software: you can redistribute it and/or modify it
@@ -28,12 +28,13 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac
 
-VERSION="0.1.1"
+VERSION="0.2.0"
 MARK="favorites-sync-installer-v1"
 DEFAULT_MASTER=684972
 BIN=/usr/local/sbin/favorites-sync
 UNIT=/etc/systemd/system/favorites-sync.service
 TIMER=/etc/systemd/system/favorites-sync.timer
+TIMERD=/etc/systemd/system/favorites-sync.timer.d
 APCONF=/etc/apache2/conf-available/favorites-sync.conf
 CONF=/etc/favorites-sync.conf
 EXDIR=/etc/favorites-sync
@@ -49,6 +50,10 @@ NODE=""
 MASTER=""
 YES=0
 DELDATA=0
+KEEPMINE=0
+PUTBACK=0
+EVERY=""
+ONLY=""
 MODE=install
 CHANGED=0
 NEXT_IS_MASTER=0
@@ -68,7 +73,7 @@ die() {
 ask() {
   [ "$YES" = 1 ] && return 0
   local a
-  printf '\n  %s\n  Type  y  and press Enter to go ahead, or just press Enter to cancel: ' "$1"
+  printf '\n  %s\n  Type  y  and press Enter to go ahead. Just press Enter to stop (nothing is changed): ' "$1"
   read -r a </dev/tty 2>/dev/null || { printf '\n'; return 1; }
   case "$a" in y|Y|yes|YES|Yes) return 0 ;; *) return 1 ;; esac
 }
@@ -82,13 +87,17 @@ ASL3 Favorites Sync installer
   Remove:      sudo bash install-favorites-sync.sh --uninstall
 
 Options:
-  --master NODE   the main node whose list the others copy (asked if not given;
-                  the usual answer is 684972)
-  --check         run the checks only, change nothing
-  --yes           do not ask for confirmation
-  --uninstall     remove everything this installer added (your favorites list,
-                  the backups and the extras list are kept)
-  --delete-data   with --uninstall: also delete the backups and the extras list
+  --master NODE   your main node (asked if not given; the usual answer is 684972)
+  --hourly        check once an hour (the usual choice; asked if not given)
+  --daily         check once every 24 hours
+  --keep-mine     keep the favorites that are only on this node (this node only)
+  --check         look only, change nothing
+  --yes           do not ask questions (main node 684972, hourly)
+  --uninstall     take it off this node (your favorites list, the backups and
+                  the extras are kept)
+  --put-back      with --uninstall: also put back the favorites list as it was
+                  before the FIRST install (from the copy saved then)
+  --delete-data   with --uninstall: also delete the backups and the extras
   --help          show this text
 
 After installing, the node has the command  favorites-sync  (sudo favorites-sync --help).
@@ -100,24 +109,27 @@ emit_bin() { cat <<'FS_EOF_BIN'
 #!/bin/bash
 # favorites-sync-installer-v1
 # ======================================================================
-#  ASL3 Favorites Sync - the part that runs on the node (version 0.1.1)
+#  ASL3 Favorites Sync - the part that runs on the node (version 0.2.0)
 #
-#  Every node shares its own favorites list on its Tailscale address
-#  (http://<tailscale-ip>/favorites-sync/). A node that is not the main
-#  node copies the main node's list: when it starts up and every 15
-#  minutes. Before any change, the node's own list is backed up. If the
-#  main node cannot be reached, nothing is changed.
+#  Keeps the favorites list the same on all your nodes, both ways.
+#  The main node (a setting) starts the list: a new node first takes the
+#  main node's list. After that, a favorite added, deleted or renamed on
+#  ANY node reaches all of them. Each node shares only what was changed
+#  on it; the main node collects those changes and every node copies the
+#  main node's list again. Runs 2 minutes after start-up, then once an
+#  hour (a setting), over Tailscale. A backup is made before every change.
 #
-#  sudo favorites-sync              sync now (what the timer runs)
+#  sudo favorites-sync --now        sync now (the timer also runs it once an hour)
 #  sudo favorites-sync --status     settings, list file, last result
 #  sudo favorites-sync --preview    show what a sync would change (changes nothing)
 #  sudo favorites-sync --set-master NODE   change the main node, then sync
-#  sudo favorites-sync --pause / --resume   stop / start copying
+#  sudo favorites-sync --every hourly      how often it checks by itself: hourly or daily
+#  sudo favorites-sync --pause / --resume   stop / start syncing
 #  sudo favorites-sync --restore [FILE]     list backups / put one back (also pauses)
 #
 #  ASL3 Favorites Sync - Copyright (C) 2026 K4JLB - GPL-3.0-or-later
 # ======================================================================
-VERSION="0.1.1"
+VERSION="0.2.0"
 R=${FS_ROOT:-}                       # tests run the whole thing inside a folder
 CONF=${FS_CONF:-$R/etc/favorites-sync.conf}
 EXTRAS=$R/etc/favorites-sync/extras.ini
@@ -134,17 +146,19 @@ ARG=""
 QUIET=0
 for a in "$@"; do
   case "$a" in
-    --status|--preview|--pause|--resume|--find-master|--keep-local) MODE=${a#--} ;;
+    --status|--preview|--pause|--resume|--find-master|--keep-mine) MODE=${a#--} ;;
     --set-master) MODE=set-master ;;
+    --every) MODE=every ;;
+    --now) MODE=sync ;;
     --restore) MODE=restore ;;
     --timer) QUIET=1 ;;
     --version) echo "$VERSION"; exit 0 ;;
-    --help|-h) sed -n '3,20p' "$0" | sed 's/^#  \{0,1\}//'; exit 0 ;;
+    --help|-h) sed -n '3,21p' "$0" | sed 's/^#  \{0,1\}//'; exit 0 ;;
     *) ARG=$a ;;
   esac
 done
 
-MASTER_NODE="" THIS_NODE="" MASTER_HOST="" KEEP_LOCAL_ADDS=yes
+MASTER_NODE="" THIS_NODE="" MASTER_HOST=""
 # the settings file holds only NAME=value lines; read them without running it
 if [ -f "$CONF" ]; then
   while IFS='=' read -r k v; do
@@ -153,7 +167,6 @@ if [ -f "$CONF" ]; then
       MASTER_NODE) [[ $v =~ ^[0-9]{3,7}$ ]] && MASTER_NODE=$v ;;
       THIS_NODE) [[ $v =~ ^[0-9]{3,7}$ ]] && THIS_NODE=$v ;;
       MASTER_HOST) [[ $v =~ ^[A-Za-z0-9.:_-]*$ ]] && MASTER_HOST=$v ;;
-      KEEP_LOCAL_ADDS) KEEP_LOCAL_ADDS=$v ;;
     esac
   done < "$CONF"
 fi
@@ -294,25 +307,25 @@ valid_ini() { php -r 'exit(@parse_ini_file($argv[1], true) === false ? 1 : 0);' 
 #  made the main node later). Only Tailscale and the node itself can
 #  read it (see /etc/apache2/conf-available/favorites-sync.conf).
 # ----------------------------------------------------------------------
-publish() {
-  local list=$1 tmp sha dsha="" n changed=0
+publish() {   # $1 the list in use
+  local list=$1 tmp changed=0
   [ -d "$WEB" ] || return 0
   tmp=$(mktemp) || return 0
-  strip_extras "$list" > "$tmp"
-  printf '\n' >> "$tmp"
-  if ! cmp -s "$tmp" "$WEB/favorites.ini"; then install -m 644 "$tmp" "$WEB/favorites.ini"; changed=1; fi
-  if [ -f "$SWP/favorites-desc.txt" ]; then
-    cmp -s "$SWP/favorites-desc.txt" "$WEB/descriptions.txt" || { install -m 644 "$SWP/favorites-desc.txt" "$WEB/descriptions.txt"; changed=1; }
-    dsha=$(sha256sum < "$WEB/descriptions.txt" | cut -d' ' -f1)
+  pub() { cmp -s "$1" "$WEB/$2" || { install -m 644 "$1" "$WEB/$2"; changed=1; }; }
+  unpub() { [ -e "$WEB/$1" ] && { rm -f -- "${WEB:?}/${1:?}"; changed=1; }; return 0; }
+  strip_extras "$list" > "$tmp"; printf '\n' >> "$tmp"; pub "$tmp" favorites.ini
+  if [ -f "$SWP/favorites-desc.txt" ]; then pub "$SWP/favorites-desc.txt" descriptions.txt; else unpub descriptions.txt; fi
+  if is_main; then
+    tail -n 500 "$APPLIED" 2>/dev/null > "$tmp"; pub "$tmp" acks.txt; unpub changes.txt
   else
-    [ -e "$WEB/descriptions.txt" ] && { rm -f "$WEB/descriptions.txt"; changed=1; }
+    cat "$OUTBOX" 2>/dev/null > "$tmp"; pub "$tmp" changes.txt; unpub acks.txt
   fi
-  rm -f "$tmp"
-  if [ "$changed" = 1 ] || [ ! -f "$WEB/info.json" ] || ! grep -q "\"node\":\"$THIS_NODE\"" "$WEB/info.json"; then
-    sha=$(sha256sum < "$WEB/favorites.ini" | cut -d' ' -f1)
-    n=$(count_favs "$WEB/favorites.ini")
-    printf '{"tool":"favorites-sync","version":"%s","node":"%s","count":%s,"sha256":"%s","desc_sha256":"%s","updated":"%s"}\n' \
-      "$VERSION" "$THIS_NODE" "${n:-0}" "$sha" "$dsha" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$WEB/info.json.tmp" \
+  rmtmp "$tmp"
+  if [ "$changed" = 1 ] || ! grep -q "\"version\":\"$VERSION\",\"node\":\"$THIS_NODE\",\"main\":\"$MASTER_NODE\"" "$WEB/info.json" 2>/dev/null; then
+    printf '{"tool":"favorites-sync","version":"%s","node":"%s","main":"%s","count":%s,"sha256":"%s","desc_sha256":"%s","changes_sha":"%s","acks_sha":"%s","updated":"%s"}\n' \
+      "$VERSION" "$THIS_NODE" "$MASTER_NODE" "$(count_favs "$WEB/favorites.ini")" "$(sha_of "$WEB/favorites.ini")" \
+      "$([ -f "$WEB/descriptions.txt" ] && sha_of "$WEB/descriptions.txt")" "$([ -f "$WEB/changes.txt" ] && sha_of "$WEB/changes.txt")" \
+      "$([ -f "$WEB/acks.txt" ] && sha_of "$WEB/acks.txt")" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$WEB/info.json.tmp" \
       && chmod 644 "$WEB/info.json.tmp" && mv -f "$WEB/info.json.tmp" "$WEB/info.json"
   fi
 }
@@ -364,62 +377,101 @@ wait_for_tailscale() {   # at start-up Tailscale can take a minute to come up
 }
 
 # ----------------------------------------------------------------------
-#  Building this node's new list from the main node's
+#  Two-way sync (0.2.0)
+#  The main node starts the list. After that, each node notes what you
+#  changed by hand (added, deleted or renamed a favorite) and shares only
+#  those changes. The main node collects them from the other nodes, puts
+#  them in its list, and every node copies the main node's list again.
+#  A change line: id <TAB> time <TAB> node <TAB> add|del|ren <TAB> key <TAB> label line <TAB> cmd line
 # ----------------------------------------------------------------------
-# $1 main node list (downloaded), $2 this node's list now (may be missing), $3 out file
-# Writes the new list; the main node's number in "rpt cmd 684972" becomes %node%, and this node's
-# extras (extras.ini, plus favorites added on this node since the last sync when KEEP_LOCAL_ADDS=yes)
-# go at the end in their own section. Prints the favorites that were added on this node and kept.
-build_new() {
-  local m=$1 cur=$2 out=$3 base tmpx added
-  base=$(mktemp); tmpx=$(mktemp)
-  strip_extras "$m" | sed -E "/^[[:space:]]*cmd/ s/(rpt[[:space:]]+(cmd|fun)[[:space:]]+)$MASTER_NODE([^0-9]|$)/\1%node%\3/g" > "$base"
-  # favorites added by hand on this node since the last sync: keep them as extras
-  if [ "$KEEP_LOCAL_ADDS" = yes ] && [ -f "$cur" ] && [ -f "$DATA/last-master-keys" ]; then
-    added=$(pairs "$cur" | awk -F'\t' 'NR==FNR { k[$1] = 1; next } !($1 in k)' "$DATA/last-master-keys" -)
-    if [ -n "$added" ]; then
-      mkdir -p "$(dirname "$EXTRAS")"
-      [ -f "$EXTRAS" ] || printf '; Extra favorites for this node only (kept after every sync)\n' > "$EXTRAS"
-      printf '%s\n' "$added" | while IFS=$'\t' read -r k l c; do
-        pairs "$EXTRAS" | cut -f1 | grep -qxF "$k" && continue
-        printf '\n%s\n%s\n' "$l" "$c" >> "$EXTRAS"
-        printf '%s\n' "$k" >&3
-      done 3>>"$tmpx"
-    fi
+OUTBOX=$DATA/outbox.txt            # this node's changes the main node has not taken in yet
+SNAP=$DATA/snapshot.txt            # the shared list as this node last wrote it (pairs)
+APPLIED=$DATA/applied-ids          # main node: changes from other nodes already taken in
+MTIMES=$DATA/main-change-times     # main node: key <TAB> time of the main node's own last change
+
+is_main() { [ "$THIS_NODE" = "$MASTER_NODE" ]; }
+json_val() { grep -o "\"$1\":\"[^\"]*\"" | head -1 | cut -d'"' -f4; }
+sha_of() { sha256sum < "$1" | cut -d' ' -f1; }
+extras_sig() { if [ -f "$EXTRAS" ]; then sha_of "$EXTRAS"; else echo none; fi; }
+rmtmp() { local f; for f in "$@"; do [ -n "$f" ] && rm -rf -- "${f:?}"; done; return 0; }
+extras_keys() { is_main && return 0; [ -f "$EXTRAS" ] && pairs "$EXTRAS" | cut -f1; return 0; }
+# the favorites of a list that are shared (not this node's extras), each key once
+shared_pairs() {
+  pairs "$1" | awk -F'\t' 'FILENAME == ARGV[1] { x[$0] = 1; next } !($1 in x) && !seen[$1]++' <(echo "__none__"; extras_keys) -
+}
+# what changed between the last snapshot ($1) and the list now ($2), both pairs files
+detect_changes() {
+  awk -F'\t' -v now="$(date +%s)" -v node="$THIS_NODE" -v r="$RANDOM" '
+    function v(s) { sub(/^[^=]*=[ \t]*/, "", s); gsub(/"/, "", s); gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+    function out(op, k, l, c) { printf "%s-%s-%s-%d\t%s\t%s\t%s\t%s\t%s\t%s\n", node, now, r, ++q, now, node, op, k, l, c }
+    FILENAME == ARGV[1] { if ($1 != "") { sl[$1] = $2; sc[$1] = $3; o[++n] = $1 }; next }
+    $1 == "" || ($1 in seen) { next }
+    { seen[$1] = 1
+      if (!($1 in sl)) out("add", $1, $2, $3)
+      else if (v(sl[$1]) != v($2) || v(sc[$1]) != v($3)) out("ren", $1, $2, $3) }
+    END { for (i = 1; i <= n; i++) if (!(o[i] in seen)) out("del", o[i], sl[o[i]], sc[o[i]]) }' "$1" "$2"
+}
+# a list with every label[] line right above its cmd[] line (how AllScan and StumpyWare write it);
+# a list written another way is rewritten in that layout (under [general]) so changes can be put in
+normalize() {
+  if tr -d '\r' < "$1" | awk '/^[ \t]*cmd[ \t]*\[\]/ { if (prev !~ /^[ \t]*label[ \t]*\[\]/) bad = 1 } { prev = $0 } END { exit bad }'; then
+    tr -d '\r' < "$1"
+  else
+    printf '[general]\n'; pairs "$1" | awk -F'\t' '{ print $2; print $3 }'
   fi
-  # an extra deleted by hand from the list (in AllScan or StumpyWare) since the last sync: take it out of extras.ini too
-  if [ -f "$cur" ] && [ -f "$EXTRAS" ] && [ -f "$DATA/last-written-keys" ]; then
-    local gone
-    gone=$(pairs "$EXTRAS" | cut -f1 | grep -xFf "$DATA/last-written-keys" | grep -vxFf <(keys "$cur") | grep -vxFf <(keys "$base"))
-    if [ -n "$gone" ]; then
-      { grep '^[[:space:]]*;' "$EXTRAS"
-        pairs "$EXTRAS" | awk -F'\t' 'NR==FNR { g[$1] = 1; next } !($1 in g) { printf "\n%s\n%s\n", $2, $3 }' <(printf '%s\n' "$gone") -
-      } > "$EXTRAS.tmp" && mv -f "$EXTRAS.tmp" "$EXTRAS"
-    fi
-  fi
-  cat "$base" > "$out"
-  if [ -f "$EXTRAS" ]; then
-    local ek mk any=0
-    mk=$(keys "$base")
-    while IFS=$'\t' read -r ek l c; do
-      grep -qxF "$ek" <<<"$mk" && continue
-      [ $any = 0 ] && { printf '\n[%s]\n' "$EXSEC" >> "$out"; any=1; }
-      printf '%s\n%s\n' "$l" "$(sed -E "s/(rpt[[:space:]]+(cmd|fun)[[:space:]]+)$THIS_NODE([^0-9]|$)/\1%node%\3/g" <<<"$c")" >> "$out"
-    done < <(pairs "$EXTRAS")
-  fi
-  cat "$tmpx"
-  rm -f "$base" "$tmpx"
+}
+# put change lines ($2) into a list ($1), write the result to $3. For each favorite the last change counts.
+apply_changes() {
+  normalize "$1" | awk -v chf="$2" '
+    function key(c,   s) {
+      s = c; sub(/^[^=]*=[ \t]*/, "", s); gsub(/"/, "", s); gsub(/%node%/, "", s)
+      gsub(/rpt[ \t]+(cmd|fun)[ \t]+[0-9]+/, "rpt cmd", s)
+      if (s ~ /^[ \t]*$/) return ""
+      if (match(s, /[0-9][0-9][0-9][0-9][0-9]?[0-9]?[0-9]?[0-9]?/)) return substr(s, RSTART, RLENGTH)
+      gsub(/[ \t]+/, " ", s); return "cmd:" s
+    }
+    BEGIN { while ((getline ln < chf) > 0) { split(ln, a, "\t"); k = a[5]; if (k == "") continue
+              if (!(k in act)) ord[++no] = k; act[k] = a[4]; L[k] = a[6]; C[k] = a[7] } }
+    /^[ \t]*label[ \t]*\[\][ \t]*=/ { if (hl != "") print hl; hl = $0; next }
+    /^[ \t]*cmd[ \t]*\[\][ \t]*=/ {
+      k = key($0)
+      if (k != "" && (k in act)) { done[k] = 1; hl = ""; if (act[k] != "del") { print L[k]; print C[k] }; next }
+      if (hl != "") print hl; hl = ""; print; next }
+    { if (hl != "") { print hl; hl = "" }; print }
+    END { if (hl != "") print hl
+          for (i = 1; i <= no; i++) { k = ord[i]; if (!(k in done) && act[k] != "del") { print L[k]; print C[k] } } }' > "$3"
+}
+# this node's extras at the end of a list, in their own section
+add_extras() {   # $1 list (changed in place)
+  local ek l c mk any=0
+  [ -f "$EXTRAS" ] && ! is_main || return 0
+  mk=$(keys "$1")
+  while IFS=$'\t' read -r ek l c; do
+    grep -qxF "$ek" <<<"$mk" && continue
+    [ $any = 0 ] && { printf '\n[%s]\n' "$EXSEC" >> "$1"; any=1; }
+    printf '%s\n%s\n' "$l" "$(sed -E "s/(rpt[[:space:]]+(cmd|fun)[[:space:]]+)$THIS_NODE([^0-9]|$)/\1%node%\3/g" <<<"$c")" >> "$1"
+  done < <(pairs "$EXTRAS")
+}
+# an extra deleted by hand from the list since the last sync: take it out of extras.ini too
+forget_deleted_extras() {   # $1 list now
+  local gone
+  [ -n "$1" ] && [ -f "$1" ] && [ -f "$EXTRAS" ] && [ -f "$DATA/last-written-keys" ] && ! is_main || return 0
+  gone=$(pairs "$EXTRAS" | cut -f1 | grep -xFf "$DATA/last-written-keys" | grep -vxFf <(echo "__none__"; keys "$1"))
+  [ -n "$gone" ] || return 0
+  { grep '^[[:space:]]*;' "$EXTRAS"
+    pairs "$EXTRAS" | awk -F'\t' 'FILENAME == ARGV[1] { g[$1] = 1; next } !($1 in g) { printf "\n%s\n%s\n", $2, $3 }' <(printf '%s\n' "$gone") -
+  } > "$EXTRAS.tmp" && mv -f "$EXTRAS.tmp" "$EXTRAS"
 }
 # StumpyWare descriptions: the main node's lines win; this node's lines for other nodes are kept
 merge_desc() {
   local m=$1 cur=$2 out=$3
-  { cat "$m"; [ -f "$cur" ] && awk -F'|' 'NR==FNR { k[$1] = 1; next } !($1 in k)' "$m" "$cur"; } | tr -d '\r' | grep -v '^$' > "$out"
+  { cat "$m"; [ -f "$cur" ] && awk -F'|' 'FILENAME == ARGV[1] { k[$1] = 1; next } !($1 in k)' <(echo "__none__|"; cat "$m") "$cur"; } | tr -d '\r' | grep -v '^$' > "$out"
 }
 backup() {   # $1 file, $2 name
   [ -f "$1" ] || return 0
   mkdir -p "$BK"
   cp "$1" "$BK/$2-$(date +%Y%m%d-%H%M%S-%N | cut -c1-19).bak"
-  ls -1 "$BK/$2-"*.bak 2>/dev/null | sort -r | tail -n +$((KEEPBK + 1)) | xargs -r rm -f
+  ls -1 "$BK/$2-"*.bak 2>/dev/null | sort -r | tail -n +$((KEEPBK + 1)) | xargs -r rm -f --
 }
 put_in_place() {   # $1 new content, $2 target; same owner and mode as before, swapped in one step
   local src=$1 dst=$2 t
@@ -429,85 +481,181 @@ put_in_place() {   # $1 new content, $2 target; same owner and mode as before, s
   else chown --reference="$(dirname "$dst")" "$t" 2>/dev/null; chmod 664 "$t"; fi
   mv -f "$t" "$dst"
 }
+# write the new list ($1) over the list in use, with a backup first. Returns 1 when nothing needed writing.
+write_list() {
+  local new=$1
+  if [ "$CUR" = "$LIST" ] && cmp -s "$new" "$LIST"; then return 1; fi
+  [ -n "$CUR" ] && backup "$CUR" favorites
+  if [ ! -e "$LIST" ] && [ -n "$CUR" ]; then   # made next to the old list: same owner and mode as it
+    cp -p "$CUR" "$LIST.favorites-sync.tmp" && put_in_place "$new" "$LIST.favorites-sync.tmp" && mv -f "$LIST.favorites-sync.tmp" "$LIST"
+  else
+    put_in_place "$new" "$LIST"
+  fi || { WRITE_FAILED=1; return 1; }
+  WROTE_NOTE=$(point_stumpyware)
+  CUR=$LIST
+  return 0
+}
+remember_written() {   # $1 the list in use
+  shared_pairs "$1" > "$SNAP"
+  keys "$1" > "$DATA/last-written-keys"
+  sha_of "$1" > "$DATA/last-written-sha"
+  extras_sig > "$DATA/last-extras-sha"
+}
 
-do_sync() {   # $1 = 1 for preview only
-  local preview=${1:-0} list h dir info msha dsha mlist mdesc nlist ndesc kept n
-  [ -n "$MASTER_NODE" ] && [ -n "$THIS_NODE" ] || { result "Not set up: no main node or no node number in $CONF"; return 1; }
-  resolve_list || { result "No favorites list found (AllScan, StumpyWare or Supermon). Nothing done."; return 1; }
-  list=$LIST
-  if [ -f "$DATA/paused" ] && [ "$preview" = 0 ]; then
-    [ -n "$CUR" ] && publish "$CUR"
-    result "Paused: not copying from main node $MASTER_NODE (sudo favorites-sync --resume to start again)"; return 0
-  fi
-  if [ "$THIS_NODE" = "$MASTER_NODE" ]; then
-    [ "$preview" = 0 ] && [ -n "$CUR" ] && publish "$CUR"
-    result "This is the main node ($THIS_NODE). It shares its list (${CUR:-none yet}) with the others."; return 0
-  fi
-  wait_for_tailscale || { result "Tailscale is not up. Kept the current list."; return 0; }
-  h=$(find_master) || { result "Could not reach main node $MASTER_NODE on Tailscale. Kept the current list."; [ "$preview" = 0 ] && [ -n "$CUR" ] && publish "$CUR"; return 0; }
+# ---------------- the main node ----------------
+do_main() {   # $1 = 1 for preview only
+  local preview=${1:-0} dir h info node csha n=0 skipped=0 own=0 msg f
+  [ -n "$CUR" ] || { result "This is the main node ($THIS_NODE), but it has no favorites list yet."; return 0; }
   dir=$(mktemp -d)
-  info=$(fetch "$h/favorites-sync/info.json")
-  msha=$(grep -o '"sha256":"[0-9a-f]*"' <<<"$info" | cut -d'"' -f4)
-  dsha=$(grep -o '"desc_sha256":"[0-9a-f]*"' <<<"$info" | cut -d'"' -f4)
-  mlist=$dir/master.ini; nlist=$dir/new.ini
-  # nothing changed on the main node since the last sync, and nothing changed here: stop after the small info.json
-  if [ "$preview" = 0 ] && [ -n "$msha" ] && [ -n "$CUR" ] && [ "$CUR" = "$list" ] \
-     && [ "$msha" = "$(cat "$DATA/last-master-sha" 2>/dev/null)" ] && [ "$dsha" = "$(cat "$DATA/last-desc-sha" 2>/dev/null)" ] \
-     && [ "$(sha256sum < "$CUR" | cut -d' ' -f1)" = "$(cat "$DATA/last-written-sha" 2>/dev/null)" ]; then
-    rm -rf "$dir"; result "Already matches main node $MASTER_NODE ($(count_favs "$CUR") favorites). Nothing downloaded."; return 0
+  shared_pairs "$CUR" > "$dir/cur.pairs"
+  : > "$dir/inbox"
+  # 1. the main node's own changes (only their times are kept: the main node wins a clash)
+  if [ -f "$SNAP" ]; then
+    detect_changes "$SNAP" "$dir/cur.pairs" > "$dir/own"
+    own=$(grep -c . "$dir/own")
+    if [ "$own" -gt 0 ] && [ "$preview" = 0 ]; then
+      { cat "$MTIMES" 2>/dev/null; awk -F'\t' '{ print $5 "\t" $2 }' "$dir/own"; } | awk -F'\t' '{ t[$1] = $2 } END { for (k in t) print k "\t" t[k] }' > "$MTIMES.tmp" && mv -f "$MTIMES.tmp" "$MTIMES"
+    fi
   fi
-  if ! fetch "$h/favorites-sync/favorites.ini" 20 > "$mlist" || [ "$(sha256sum < "$mlist" | cut -d' ' -f1)" != "$msha" ]; then
-    rm -rf "$dir"; result "Main node $MASTER_NODE ($h) answered, but its list did not download whole. Kept the current list."; return 0
+  # 2. changes made on the other nodes (each node's small info.json first; its changes.txt only when that changed)
+  if [ "$preview" = 0 ] && wait_for_tailscale; then
+    : > "$DATA/peers-seen"
+    for h in $(peers); do
+      info=$(fetch "$h/favorites-sync/info.json" 4) || continue
+      node=$(info_node <<<"$info")
+      [ -n "$node" ] && [ "$node" != "$THIS_NODE" ] && [ "$(json_val main <<<"$info")" = "$THIS_NODE" ] || continue
+      printf '%s %s\n' "$node" "$h" >> "$DATA/peers-seen"
+      csha=$(json_val changes_sha <<<"$info")
+      [ -n "$csha" ] && [ "$csha" != "$(cat "$DATA/peer-$node.sha" 2>/dev/null)" ] || continue
+      fetch "$h/favorites-sync/changes.txt" 10 > "$dir/c" && [ "$(sha_of "$dir/c")" = "$csha" ] || continue
+      awk -F'\t' 'FILENAME == ARGV[1] { a[$1] = 1; next } NF >= 7 && !($1 in a)' <(echo "__none__"; cat "$APPLIED" 2>/dev/null) "$dir/c" >> "$dir/inbox"
+      printf '%s\n' "$csha" > "$dir/peer-$node.sha"
+    done
+  fi
+  if [ -s "$dir/inbox" ]; then
+    # oldest first; a change to a favorite the main node changed later is not taken (the main node wins)
+    sort -t$'\t' -k2,2n "$dir/inbox" | awk -F'\t' 'FILENAME == ARGV[1] { t[$1] = $2; next } !(($5 in t) && t[$5] + 0 >= $2 + 0)' <(printf '__none__\t0\n'; cat "$MTIMES" 2>/dev/null) - > "$dir/keep"
+    n=$(grep -c . "$dir/keep"); skipped=$(( $(grep -c . "$dir/inbox") - n ))
+    if [ "$n" -gt 0 ]; then
+      apply_changes "$CUR" "$dir/keep" "$dir/new.ini"
+      if ! valid_ini "$dir/new.ini"; then rmtmp "$dir"; result "Changes from other nodes could not be put in safely. The list was left as it is."; return 1; fi
+      WRITE_FAILED=0; WROTE_NOTE=""
+      write_list "$dir/new.ini"
+      if [ "$WRITE_FAILED" = 1 ]; then rmtmp "$dir"; result "Could not write $LIST. The list was left as it is."; return 1; fi
+    fi
+    cut -f1 "$dir/inbox" >> "$APPLIED"
+    tail -n 2000 "$APPLIED" > "$APPLIED.tmp" && mv -f "$APPLIED.tmp" "$APPLIED"
+  fi
+  for f in "$dir"/peer-*.sha; do [ -e "$f" ] && mv -f "$f" "$DATA/"; done
+  msg="This is the main node ($THIS_NODE). It shares its list ($(count_favs "$CUR") favorites)."
+  [ "$own" -gt 0 ] && msg="$msg $own change(s) made here since the last sync."
+  [ "$n" -gt 0 ] && msg="$msg Took in $n change(s) made on other nodes (old list backed up in $BK)."
+  [ "$skipped" -gt 0 ] && msg="$msg $skipped change(s) from other nodes were not taken: the same favorite was changed here, and the main node wins."
+  rmtmp "$dir"
+  if [ "$preview" = 1 ]; then say "$msg"; return 0; fi
+  remember_written "$CUR"
+  publish "$CUR"
+  result "$msg"
+}
+
+# ---------------- the other nodes ----------------
+do_follower() {   # $1 = 1 for preview only
+  local preview=${1:-0} h dir info msha dsha asha mlist base shared new mdesc ndesc changes=0 msg pend only
+  dir=$(mktemp -d)
+  # 1. what was changed here by hand since the last sync becomes a change to send to the main node
+  if [ "$preview" = 0 ]; then
+    forget_deleted_extras "$CUR"
+    if [ -f "$SNAP" ] && [ -n "$CUR" ]; then
+      shared_pairs "$CUR" > "$dir/cur.pairs"
+      detect_changes "$SNAP" "$dir/cur.pairs" > "$dir/changes"
+      changes=$(grep -c . "$dir/changes")
+      [ "$changes" -gt 0 ] && cat "$dir/changes" >> "$OUTBOX"
+    fi
+    # a change the main node never took in is dropped after 30 days
+    [ -f "$OUTBOX" ] && awk -F'\t' -v old=$(( $(date +%s) - 30 * 86400 )) '$2 + 0 >= old' "$OUTBOX" > "$OUTBOX.tmp" && mv -f "$OUTBOX.tmp" "$OUTBOX"
+  fi
+  pend=$(grep -c . "$OUTBOX" 2>/dev/null); pend=${pend:-0}
+  # 2. the main node
+  wait_for_tailscale || { rmtmp "$dir"; result "Tailscale is not up. Kept the current list."; return 0; }
+  h=$(find_master) || {
+    rmtmp "$dir"; [ "$preview" = 0 ] && [ -n "$CUR" ] && publish "$CUR"
+    result "Could not reach main node $MASTER_NODE on Tailscale. Kept the current list.$([ "$pend" -gt 0 ] && echo " $pend change(s) made here will be sent when it is back.")"; return 0; }
+  info=$(fetch "$h/favorites-sync/info.json")
+  msha=$(json_val sha256 <<<"$info"); dsha=$(json_val desc_sha256 <<<"$info"); asha=$(json_val acks_sha <<<"$info")
+  # nothing changed anywhere: stop after the small info.json
+  if [ "$preview" = 0 ] && [ "$pend" = 0 ] && [ -n "$msha" ] && [ -n "$CUR" ] && [ "$CUR" = "$LIST" ] \
+     && [ "$msha" = "$(cat "$DATA/last-master-sha" 2>/dev/null)" ] && [ "$dsha" = "$(cat "$DATA/last-desc-sha" 2>/dev/null)" ] \
+     && [ "$(sha_of "$CUR")" = "$(cat "$DATA/last-written-sha" 2>/dev/null)" ] && [ "$(extras_sig)" = "$(cat "$DATA/last-extras-sha" 2>/dev/null)" ]; then
+    rmtmp "$dir"; publish "$CUR"; result "In step with main node $MASTER_NODE ($(count_favs "$CUR") favorites). Nothing downloaded."; return 0
+  fi
+  mlist=$dir/master.ini
+  if ! fetch "$h/favorites-sync/favorites.ini" 20 > "$mlist" || [ "$(sha_of "$mlist")" != "$msha" ]; then
+    rmtmp "$dir"; result "Main node $MASTER_NODE ($h) answered, but its list did not download whole. Kept the current list."; return 0
   fi
   if ! valid_ini "$mlist" || [ "$(count_favs "$mlist")" -lt 1 ]; then
-    rm -rf "$dir"; result "Main node $MASTER_NODE's list is empty or cannot be read. Kept the current list."; return 0
+    rmtmp "$dir"; result "Main node $MASTER_NODE's list is empty or cannot be read. Kept the current list."; return 0
   fi
   if [ "$preview" = 1 ]; then
-    local cur=${CUR:-/dev/null}
     say "Main node $MASTER_NODE found at $h with $(count_favs "$mlist") favorites."
-    say "This node's list: $list$([ "$CUR" != "$list" ] && echo ' (not there yet, would be made)')"
-    [ -n "$FROMSAMPLE" ] && [ "$CUR" = "$FROMSAMPLE" ] && say "(Now the list is in AllScan's sample file $FROMSAMPLE. That file is left as it is.)"
-    local only=""; [ -n "$CUR" ] && only=$(pairs "$cur" "$EXSEC" | awk -F'\t' 'NR==FNR { k[$1] = 1; next } !($1 in k)' <(keys "$mlist") -)
-    if [ -n "$only" ]; then
-      say "On this node but not on the main node ($(grep -c . <<<"$only")):"
-      cut -f2 <<<"$only" | sed -E 's/^[^=]*=[[:space:]]*"?//; s/"[[:space:]]*$//; s/^/    /'
-    else say "Nothing on this node is missing from the main node's list."; fi
-    if [ -f "$EXTRAS" ] && [ "$(count_favs "$EXTRAS")" -gt 0 ]; then say "Extras kept on this node: $(count_favs "$EXTRAS") (in $EXTRAS)"; fi
-    rm -rf "$dir"; return 0
-  fi
-  kept=$(build_new "$mlist" "$CUR" "$nlist")
-  if ! valid_ini "$nlist"; then rm -rf "$dir"; result "The new list could not be read back. Kept the current list."; return 1; fi
-  if [ "$CUR" = "$list" ] && cmp -s "$nlist" "$list"; then
-    n="Already matches main node $MASTER_NODE ($(count_favs "$list") favorites)."
-  else
-    [ -n "$CUR" ] && backup "$CUR" favorites
-    if [ ! -e "$list" ] && [ -n "$CUR" ]; then   # made next to the old list: same owner and mode as it
-      cp -p "$CUR" "$list.favorites-sync.tmp" && put_in_place "$nlist" "$list.favorites-sync.tmp" && mv -f "$list.favorites-sync.tmp" "$list"
+    say "This node's list: $LIST$([ "$CUR" != "$LIST" ] && echo ' (not there yet, it will be made)')"
+    [ -n "$FROMSAMPLE" ] && [ "$CUR" = "$FROMSAMPLE" ] && say "(Right now the list is in AllScan's sample file $FROMSAMPLE. That file is left as it is.)"
+    if [ ! -f "$SNAP" ]; then
+      only=""; [ -n "$CUR" ] && only=$(shared_pairs "$CUR" | awk -F'\t' 'FILENAME == ARGV[1] { k[$1] = 1; next } !($1 in k)' <(echo "__none__"; keys "$mlist") -)
+      if [ -n "$only" ]; then
+        say "On this node but not on the main node ($(grep -c . <<<"$only")):"
+        cut -f2 <<<"$only" | sed -E 's/^[^=]*=[[:space:]]*"?//; s/"[[:space:]]*$//; s/^/    /'
+      else say "Everything on this node is on the main node too."; fi
     else
-      put_in_place "$nlist" "$list"
-    fi || { rm -rf "$dir"; result "Could not write $list. Kept the current list."; return 1; }
-    n="Copied main node $MASTER_NODE's list ($(count_favs "$list") favorites) into $list. Old list backed up in $BK."
-    n="$n$(point_stumpyware)"
+      say "Changes made on this node that the main node has not taken in yet: $pend"
+    fi
+    rmtmp "$dir"; return 0
   fi
-  [ -n "$kept" ] && n="$n Kept $(grep -c . <<<"$kept") favorite(s) added on this node as extras."
-  # StumpyWare's own descriptions
+  # 3. our changes the main node has taken in are done
+  if [ "$pend" -gt 0 ] && [ -n "$asha" ] && fetch "$h/favorites-sync/acks.txt" 20 > "$dir/acks" && [ "$(sha_of "$dir/acks")" = "$asha" ]; then
+    awk -F'\t' 'FILENAME == ARGV[1] { a[$1] = 1; next } !($1 in a)' <(echo "__none__"; cat "$dir/acks") "$OUTBOX" > "$OUTBOX.tmp" && mv -f "$OUTBOX.tmp" "$OUTBOX"
+    pend=$(grep -c . "$OUTBOX"); pend=${pend:-0}
+  fi
+  # 4. the new list: the main node's list, our changes it has not taken in yet, then our extras
+  base=$dir/base.ini; shared=$dir/shared.ini; new=$dir/new.ini
+  strip_extras "$mlist" | sed -E "/^[[:space:]]*cmd/ s/(rpt[[:space:]]+(cmd|fun)[[:space:]]+)$MASTER_NODE([^0-9]|$)/\1%node%\3/g" > "$base"
+  if [ "$pend" -gt 0 ]; then apply_changes "$base" "$OUTBOX" "$shared"; else cp "$base" "$shared"; fi
+  cp "$shared" "$new"; add_extras "$new"
+  if ! valid_ini "$new"; then rmtmp "$dir"; result "The new list could not be read back. Kept the current list."; return 1; fi
+  WRITE_FAILED=0; WROTE_NOTE=""
+  if write_list "$new"; then
+    msg="Updated from main node $MASTER_NODE ($(count_favs "$LIST") favorites) in $LIST. Old list backed up in $BK.$WROTE_NOTE"
+  elif [ "$WRITE_FAILED" = 1 ]; then rmtmp "$dir"; result "Could not write $LIST. Kept the current list."; return 1
+  else msg="In step with main node $MASTER_NODE ($(count_favs "$LIST") favorites)."; fi
+  [ "$changes" -gt 0 ] && msg="$msg $changes change(s) made here are being sent to the main node."
+  [ "$pend" -gt 0 ] && [ "$changes" = 0 ] && msg="$msg $pend change(s) made here are waiting for the main node."
+  # 5. StumpyWare's own descriptions (one way: the main node's win)
   if [ -d "$SWP" ] && [ -n "$dsha" ]; then
     mdesc=$dir/desc.txt; ndesc=$dir/newdesc.txt
-    if fetch "$h/favorites-sync/descriptions.txt" 20 > "$mdesc" && [ "$(sha256sum < "$mdesc" | cut -d' ' -f1)" = "$dsha" ]; then
+    if fetch "$h/favorites-sync/descriptions.txt" 20 > "$mdesc" && [ "$(sha_of "$mdesc")" = "$dsha" ]; then
       merge_desc "$mdesc" "$SWP/favorites-desc.txt" "$ndesc"
       if ! cmp -s "$ndesc" "$SWP/favorites-desc.txt"; then
         backup "$SWP/favorites-desc.txt" descriptions
-        put_in_place "$ndesc" "$SWP/favorites-desc.txt" && n="$n StumpyWare descriptions updated."
+        put_in_place "$ndesc" "$SWP/favorites-desc.txt" && msg="$msg StumpyWare descriptions updated."
       fi
     fi
   fi
-  keys "$mlist" > "$DATA/last-master-keys"
-  keys "$list" > "$DATA/last-written-keys"
   printf '%s\n' "$msha" > "$DATA/last-master-sha"; printf '%s\n' "$dsha" > "$DATA/last-desc-sha"
-  sha256sum < "$list" | cut -d' ' -f1 > "$DATA/last-written-sha"
-  rm -rf "$dir"
-  publish "$list"
-  result "$n"
+  remember_written "$CUR"
+  rmtmp "$dir"
+  publish "$LIST"
+  result "$msg"
+}
+
+do_sync() {   # $1 = 1 for preview only
+  local preview=${1:-0}
+  [ -n "$MASTER_NODE" ] && [ -n "$THIS_NODE" ] || { result "Not set up: no main node or no node number in $CONF"; return 1; }
+  resolve_list || { result "No favorites list found (AllScan, StumpyWare or Supermon). Nothing done."; return 1; }
+  mkdir -p "$DATA"
+  if [ -f "$DATA/paused" ] && [ "$preview" = 0 ]; then
+    [ -n "$CUR" ] && publish "$CUR"
+    result "Paused: not syncing (sudo favorites-sync --resume to start again)"; return 0
+  fi
+  if is_main; then do_main "$preview"; else do_follower "$preview"; fi
 }
 
 need_root() { [ "$(id -u)" = 0 ] || [ -n "$R" ] || { echo "Please run it with sudo."; exit 1; }; }
@@ -518,16 +666,16 @@ case "$MODE" in
         do_sync 0 ;;
   preview) need_root; do_sync 1 ;;
   find-master) need_root
-        if [ "$THIS_NODE" = "$MASTER_NODE" ]; then echo "This is the main node ($THIS_NODE)."; exit 0; fi
+        if is_main; then echo "This is the main node ($THIS_NODE)."; exit 0; fi
         if h=$(find_master); then echo "Main node $MASTER_NODE is at $h"; else echo "Main node $MASTER_NODE was not found on Tailscale."; exit 1; fi ;;
-  keep-local) need_root   # used once by the installer: favorites only on this node become extras
+  keep-mine) need_root   # installer option --keep-mine: favorites only on this node become this node's extras
     resolve_list || { echo "No favorites list found."; exit 1; }
     [ -n "$CUR" ] || { echo "This node has no list yet."; exit 0; }
-    list=$CUR
     h=$(find_master) || { echo "Could not reach main node $MASTER_NODE."; exit 1; }
-    dir=$(mktemp -d); fetch "$h/favorites-sync/favorites.ini" 20 > "$dir/m.ini" || { rm -rf "$dir"; echo "Could not download the main node's list."; exit 1; }
-    only=$(pairs "$list" "$EXSEC" | awk -F'\t' 'NR==FNR { k[$1] = 1; next } !($1 in k)' <(keys "$dir/m.ini") -)
-    rm -rf "$dir"
+    dir=$(mktemp -d)
+    fetch "$h/favorites-sync/favorites.ini" 20 > "$dir/m.ini" || { rmtmp "$dir"; echo "Could not download the main node's list."; exit 1; }
+    only=$(pairs "$CUR" "$EXSEC" | awk -F'\t' 'FILENAME == ARGV[1] { k[$1] = 1; next } !($1 in k)' <(echo "__none__"; keys "$dir/m.ini") -)
+    rmtmp "$dir"
     [ -n "$only" ] || { echo "Nothing to keep: every favorite here is on the main node."; exit 0; }
     mkdir -p "$(dirname "$EXTRAS")"
     [ -f "$EXTRAS" ] || printf '; Extra favorites for this node only (kept after every sync)\n' > "$EXTRAS"
@@ -536,30 +684,49 @@ case "$MODE" in
       pairs "$EXTRAS" | cut -f1 | grep -qxF "$k" && continue
       printf '\n%s\n%s\n' "$l" "$(sed -E "s/(rpt[[:space:]]+(cmd|fun)[[:space:]]+)$THIS_NODE([^0-9]|$)/\1%node%\3/g" <<<"$c")" >> "$EXTRAS"; n=$((n + 1))
     done <<<"$only"
-    echo "Kept $n favorite(s) of this node as extras (in $EXTRAS)." ;;
+    echo "Kept $n favorite(s) as this node's own extras (in $EXTRAS)." ;;
   status)
     echo "ASL3 Favorites Sync $VERSION"
     echo "This node:   ${THIS_NODE:-not set}"
-    echo "Main node:   ${MASTER_NODE:-not set}$([ "$THIS_NODE" = "$MASTER_NODE" ] && echo ' (this one)')"
+    echo "Main node:   ${MASTER_NODE:-not set}$(is_main && echo ' (this one)')"
     [ -n "$MASTER_HOST" ] && echo "Main node address (typed): $MASTER_HOST"
     if resolve_list; then
       echo "List file:   $LIST"
       [ -n "$CUR" ] && [ "$CUR" != "$LIST" ] && echo "             (in use now: $CUR; the first sync makes $LIST)"
       [ -n "$CUR" ] && echo "Favorites:   $(count_favs "$CUR")"
     else echo "List file:   none found"; fi
-    [ -f "$EXTRAS" ] && echo "Extras:      $(count_favs "$EXTRAS") (in $EXTRAS)"
+    if is_main; then
+      [ -s "$DATA/peers-seen" ] && echo "Other nodes: $(cut -d' ' -f1 "$DATA/peers-seen" | tr '\n' ' ')"
+    else
+      echo "Waiting:     $(grep -c . "$OUTBOX" 2>/dev/null || echo 0) change(s) made here, not yet taken in by the main node"
+      [ -f "$EXTRAS" ] && echo "Extras:      $(count_favs "$EXTRAS") (this node only, in $EXTRAS)"
+    fi
     [ -f "$DATA/paused" ] && echo "PAUSED:      yes (sudo favorites-sync --resume to start again)"
     echo "Last run:    $(cat "$DATA/last-result" 2>/dev/null || echo never)"
-    command -v systemctl >/dev/null && echo "Next run:    $(systemctl list-timers favorites-sync.timer --no-legend 2>/dev/null | awk '{print $1, $2, $3}')" ;;
+    e=$(sed -n 's/^OnUnitActiveSec=\(.\+\)$/\1/p' "$R/etc/systemd/system/favorites-sync.timer.d/every.conf" 2>/dev/null | tail -1)
+    case "${e:-1h}" in 1h) w="once an hour" ;; 1d|24h) w="once a day" ;; *) w="every $e" ;; esac
+    echo "Checks:      $w by itself, and 2 minutes after start-up (sudo favorites-sync --now any time)"
+    command -v systemctl >/dev/null && [ -z "$R" ] && echo "Next run:    $(systemctl list-timers favorites-sync.timer --no-legend 2>/dev/null | awk '{print $1, $2, $3}')" ;;
   set-master) need_root
     [[ $ARG =~ ^[0-9]{3,7}$ ]] || { echo "Type the main node number after --set-master, for example: sudo favorites-sync --set-master 684972"; exit 1; }
     if grep -q '^MASTER_NODE=' "$CONF" 2>/dev/null; then sed -i "s/^MASTER_NODE=.*/MASTER_NODE=$ARG/" "$CONF"; else echo "MASTER_NODE=$ARG" >> "$CONF"; fi
-    rm -f "$DATA/master-host" "$DATA/last-master-keys" "$DATA/last-written-keys" "$DATA/last-master-sha"
+    # a new main node: start over from its list (changes not yet sent to the old main node are dropped)
+    for f in master-host snapshot.txt outbox.txt last-written-keys last-written-sha last-extras-sha last-master-sha last-desc-sha applied-ids main-change-times peers-seen; do rm -f -- "${DATA:?}/$f"; done
+    for f in "$DATA"/peer-*.sha; do [ -e "$f" ] && rm -f -- "$f"; done
     MASTER_NODE=$ARG
     echo "Main node is now $ARG."
     do_sync 0 ;;
-  pause) need_root; mkdir -p "$DATA"; : > "$DATA/paused"; echo "Paused. This node keeps its list as it is. Start again with: sudo favorites-sync --resume" ;;
-  resume) need_root; rm -f "$DATA/paused"; echo "Copying from the main node again."; do_sync 0 ;;
+  every) need_root
+    case "$ARG" in hourly|hour) ARG=1h ;; daily|day|24h) ARG=1d ;; esac
+    [[ $ARG =~ ^[0-9]{1,4}(min|h|d)$ ]] || { echo "Type how often after --every:  hourly  or  daily  (for example: sudo favorites-sync --every daily)"; exit 1; }
+    d=$R/etc/systemd/system/favorites-sync.timer.d
+    mkdir -p "$d"
+    printf '# favorites-sync-installer-v1\n# how often ASL3 Favorites Sync runs by itself (sudo favorites-sync --every ...)\n[Timer]\nOnUnitActiveSec=\nOnUnitActiveSec=%s\n' "$ARG" > "$d/every.conf"
+    [ -z "$R" ] && systemctl daemon-reload && systemctl restart favorites-sync.timer
+    case "$ARG" in 1h) w="once an hour" ;; 1d) w="once a day (every 24 hours)" ;; *) w="every $ARG" ;; esac
+    echo "Favorites Sync now checks by itself $w, and 2 minutes after the node starts." ;;
+  pause) need_root; mkdir -p "$DATA"; : > "$DATA/paused"; echo "Paused. This node keeps its list as it is and does not sync. Start again with: sudo favorites-sync --resume" ;;
+  resume) need_root; rm -f -- "${DATA:?}/paused"; echo "Syncing again."; do_sync 0 ;;
   restore) need_root
     if [ -z "$ARG" ]; then
       echo "Backups (newest first):"; ls -1t "$BK" 2>/dev/null | sed 's/^/  /' || true
@@ -569,9 +736,10 @@ case "$MODE" in
     case "$f" in */descriptions-*) t=$SWP/favorites-desc.txt ;; *) resolve_list || { echo "No list file found."; exit 1; }; t=$LIST ;; esac
     backup "$t" before-restore
     put_in_place "$f" "$t" && mkdir -p "$DATA" && : > "$DATA/paused"
-    rm -f "$DATA/last-master-keys" "$DATA/last-written-keys" "$DATA/last-master-sha"   # so --resume does not take the old favorites for ones added by hand
     echo "Put back $f into $t."
-    echo "Copying is now PAUSED so it is not overwritten. Start again with: sudo favorites-sync --resume" ;;
+    echo "Syncing is now PAUSED, so you can check the list first."
+    echo "When you start again (sudo favorites-sync --resume), the list you put back counts as"
+    echo "your change, and it is shared with all your nodes." ;;
 esac
 FS_EOF_BIN
 }
@@ -592,14 +760,15 @@ FS_EOF_UNIT
 }
 emit_timer() { cat <<'FS_EOF_TIMER'
 # favorites-sync-installer-v1
-# ASL3 Favorites Sync: 2 minutes after start-up, then every 15 minutes
+# ASL3 Favorites Sync: once 2 minutes after start-up, then once an hour.
+# Change how often with:  sudo favorites-sync --every 6h   (or 30min, 1d ...)
 [Unit]
 Description=ASL3 Favorites Sync timer
 
 [Timer]
 OnBootSec=2min
-OnUnitActiveSec=15min
-RandomizedDelaySec=60
+OnUnitActiveSec=1h
+RandomizedDelaySec=2min
 Persistent=false
 
 [Install]
@@ -630,6 +799,10 @@ for a in "$@"; do
     --check) MODE=check ;;
     --uninstall) MODE=uninstall ;;
     --delete-data) DELDATA=1 ;;
+    --put-back) PUTBACK=1 ;;
+    --keep-mine) KEEPMINE=1 ;;
+    --hourly) EVERY=hourly ;;
+    --daily) EVERY=daily ;;
     --master) NEXT_IS_MASTER=1 ;;
     --master=*) MASTER=${a#--master=}; [[ $MASTER =~ ^[0-9]{3,7}$ ]] || die "--master needs a node number" ;;
     --yes|-y) YES=1 ;;
@@ -648,37 +821,75 @@ say "=== ASL3 Favorites Sync $VERSION ==="
 # ----------------------------------------------------------------------
 if [ "$MODE" = uninstall ]; then
   say ""
-  say "This removes the Favorites Sync program, its timer and its shared page."
-  say "Your favorites list stays as it is now (AllScan and StumpyWare keep working)."
-  [ "$DELDATA" = 1 ] && say "It also DELETES the backups ($DATA/backups) and the extras list ($EXDIR)."
-  ask "Remove ASL3 Favorites Sync from this node?" || { say "Cancelled. Nothing was changed."; exit 0; }
+  say "This takes Favorites Sync off this node: the sync program, its timer"
+  say "and the small shared folder. AllScan and StumpyWare keep working as before."
+  say "Other nodes are not touched."
+  [ "$PUTBACK" = 1 ] || say "Your favorites list stays exactly as it is now."
+  FIRST=$(ls -1d "$BK"/install-* 2>/dev/null | sort | head -1)
+  if [ "$PUTBACK" = 1 ]; then
+    [ -n "$FIRST" ] || die "No copy from before the first install was found in $BK. Nothing was changed."
+    if [ ! -f "$FIRST/where.txt" ]; then   # saved by 0.1.x: work out where each file came from
+      ldir=/var/www/html/allscan; [ -d "$ldir" ] || ldir=/var/lib/connect-lookup/panel
+      [ -f "$FIRST/favorites-file.txt" ] && p=$(head -1 "$FIRST/favorites-file.txt") && [[ $p == /*.ini ]] && ldir=$(dirname "$p")
+      for f in "$FIRST"/*; do
+        case "$(basename "$f")" in
+          favorites-file.txt|favorites-desc.txt) echo "/var/lib/connect-lookup/panel/$(basename "$f")" ;;
+          *.ini) echo "$ldir/$(basename "$f")" ;;
+        esac
+      done > "$FIRST/where.txt"
+      if [ -f "$FIRST/favorites-Sample.ini" ] && [ ! -f "$FIRST/favorites.ini" ] && [ -f "$ldir/favorites.ini" ]; then echo "$ldir/favorites.ini" > "$FIRST/made.txt"; fi
+    fi
+    say "It also PUTS BACK your favorites list as it was before the first install"
+    say "(the copy saved in $FIRST). The list as it is now is saved first."
+  fi
+  if [ "$DELDATA" = 1 ]; then say "It also DELETES the backups ($DATA/backups) and this node's extras ($EXDIR)."
+  else say "The backups ($DATA/backups) and this node's extras ($EXDIR) are kept."; fi
+  ask "Remove ASL3 Favorites Sync from this node?" || { say "Stopped. Nothing was changed."; exit 0; }
   systemctl disable --now favorites-sync.timer >/dev/null 2>&1
   systemctl stop favorites-sync.service >/dev/null 2>&1
-  for f in "$TIMER" "$UNIT"; do ours "$f" && rm -f "$f" && note "removed $f"; done
+  for f in "$TIMER" "$UNIT"; do ours "$f" && rm -f -- "$f" && note "removed $f"; done
+  if [ -f "$TIMERD/every.conf" ] && ours "$TIMERD/every.conf"; then rm -f -- "$TIMERD/every.conf"; rmdir "$TIMERD" 2>/dev/null; fi
   systemctl daemon-reload 2>/dev/null
   if [ -e "$APCONF" ] && ours "$APCONF"; then
     a2disconf -q favorites-sync >/dev/null 2>&1
-    rm -f "$APCONF" && note "removed $APCONF"
+    rm -f -- "$APCONF" && note "removed $APCONF"
     systemctl reload apache2 >/dev/null 2>&1
   fi
-  if [ -d "$WEB" ]; then rm -f "$WEB"/favorites.ini "$WEB"/descriptions.txt "$WEB"/info.json "$WEB"/*.tmp; rmdir "$WEB" 2>/dev/null && note "removed $WEB"; fi
-  ours "$BIN" && rm -f "$BIN" && note "removed $BIN"
-  rm -f "$CONF" && note "removed $CONF"
+  if [ -d "$WEB" ]; then
+    for f in favorites.ini descriptions.txt info.json changes.txt acks.txt info.json.tmp; do rm -f -- "/var/www/html/favorites-sync/$f"; done
+    rmdir "$WEB" 2>/dev/null && note "removed $WEB"
+  fi
+  if [ "$PUTBACK" = 1 ]; then
+    mkdir -p "$BK/before-put-back-$STAMP"
+    while IFS= read -r f; do
+      [ -n "$f" ] && [ -f "$FIRST/$(basename "$f")" ] || continue
+      [ -f "$f" ] && cp -p "$f" "$BK/before-put-back-$STAMP/"
+      cp -p "$FIRST/$(basename "$f")" "$f" && note "put back $f"
+    done < "$FIRST/where.txt"
+    if [ -f "$FIRST/made.txt" ]; then
+      f=$(head -1 "$FIRST/made.txt")
+      if [ -n "$f" ] && [ -f "$f" ]; then cp -p "$f" "$BK/before-put-back-$STAMP/" && rm -f -- "$f" && note "took away $f (the install made it)"; fi
+    fi
+    note "the list as it was just now is in $BK/before-put-back-$STAMP/"
+  fi
+  ours "$BIN" && rm -f -- "$BIN" && note "removed $BIN"
+  rm -f -- "$CONF" && note "removed $CONF"
   if [ "$DELDATA" = 1 ]; then
-    rm -rf "$DATA" "$EXDIR" "$LOGF" && note "deleted $DATA, $EXDIR and $LOGF"
+    rm -rf -- /var/lib/favorites-sync /etc/favorites-sync && rm -f -- "$LOGF" && note "deleted $DATA, $EXDIR and $LOGF"
   else
-    note "kept the backups in $DATA/backups and the extras list in $EXDIR"
+    note "kept the backups in $DATA/backups and the extras in $EXDIR"
   fi
   say ""
-  say "ASL3 Favorites Sync is removed."
+  say "ASL3 Favorites Sync is removed from this node."
+  [ "$PUTBACK" = 1 ] && say "Reload the AllScan or StumpyWare page to see the list."
   exit 0
 fi
 
 # ----------------------------------------------------------------------
-#  Checks (both --check and install)
+#  Look at the node (both --check and install; nothing is changed here)
 # ----------------------------------------------------------------------
 say ""
-say "Checking this node (nothing is changed yet):"
+say "STEP 1: Looking at this node. Nothing is changed in this step."
 command -v asterisk >/dev/null 2>&1 || [ -x /usr/sbin/asterisk ] || die "Asterisk was not found. This is for AllStarLink 3 nodes."
 note "Asterisk: found"
 
@@ -686,11 +897,11 @@ note "Asterisk: found"
 RPTNODES=$(grep -oE '^\[[0-9]{3,7}\]' "$RPT" 2>/dev/null | tr -d '[]' | sort -u)
 if [ -z "$NODE" ]; then
   if [ "$(grep -c . <<<"$RPTNODES")" = 1 ]; then NODE=$RPTNODES
-  else die "Type your node number after the file name, for example:  sudo bash $0 684973"; fi
+  else die "Type this node's number after the file name, for example:  sudo bash $0 684973"; fi
 fi
 if [ -n "$RPTNODES" ] && ! grep -qx "$NODE" <<<"$RPTNODES"; then
-  warn "node $NODE is not in $RPT (found: $(tr '\n' ' ' <<<"$RPTNODES")). Check the number."
-  [ "$MODE" = install ] && { ask "Go on with node $NODE anyway?" || die "Cancelled."; }
+  warn "node $NODE is not set up on this computer (it has: $(tr '\n' ' ' <<<"$RPTNODES")). Check you typed this node's own number."
+  [ "$MODE" = install ] && { YES=0 ask "Go on with node $NODE anyway?" || die "Stopped."; }
 fi
 note "This node: $NODE"
 
@@ -699,81 +910,126 @@ for t in php curl flock sha256sum systemctl; do
 done
 note "php, curl, systemd: found"
 HAVE_APACHE=0
-if command -v a2enconf >/dev/null 2>&1 && [ -d /etc/apache2/conf-available ]; then HAVE_APACHE=1; note "Apache: found"
-else warn "Apache was not found. This node can copy the main node's list, but cannot share its own."; fi
+if command -v a2enconf >/dev/null 2>&1 && [ -d /etc/apache2/conf-available ]; then HAVE_APACHE=1; note "Apache web server: found"
+else warn "the Apache web server was not found. This node can take the main node's list, but its own changes cannot be shared."; fi
 if command -v tailscale >/dev/null 2>&1 && TSIP=$(tailscale ip -4 2>/dev/null | head -1) && [ -n "$TSIP" ]; then
   note "Tailscale: up ($TSIP)"
 else
-  warn "Tailscale is not up on this node. The nodes find each other over Tailscale."
+  warn "Tailscale is not up on this node. Your nodes find each other over Tailscale, so it is needed."
   TSIP=""
 fi
 
 # the favorites list AllScan / StumpyWare use (the same search the sync program does)
-TMPBIN=$(mktemp); emit_bin | sed "s/0.1.1/$VERSION/" > "$TMPBIN"
+TMPBIN=$(mktemp); emit_bin | sed "s/0.2.0/$VERSION/" > "$TMPBIN"
 TMPCONF=$(mktemp)
-trap 'rm -f "$TMPBIN" "$TMPCONF"' EXIT
+trap 'rm -f -- "$TMPBIN" "$TMPCONF"' EXIT
 STATUS=$(FS_CONF=$TMPCONF bash "$TMPBIN" --status 2>/dev/null)
 LIST=$(sed -n 's/^List file:   //p' <<<"$STATUS")
 INUSE=$(sed -n 's/.*(in use now: \(.*\); the first sync makes.*/\1/p' <<<"$STATUS")
 case "$LIST" in
   ""|"none found") die "No favorites list was found. Install AllScan or StumpyWare first (they make the list)." ;;
 esac
+favn() { php -r '$i = @parse_ini_file($argv[1], true); $n = []; foreach ((array)$i as $s) foreach ((array)($s["cmd"] ?? []) as $c) if (preg_match("/[0-9]{4,8}/", str_replace("%node%", "", (string)$c), $m)) $n[$m[0]] = 1; echo count($n);' "$1" 2>/dev/null; }
 if [ -n "$INUSE" ]; then
-  note "Favorites list in use now: $INUSE ($(grep -c '^[[:space:]]*cmd' "$INUSE") favorites)"
-  note "That is AllScan's sample file, which AllScan's updates replace. The synced list goes in"
-  note "$LIST instead (AllScan reads it first; StumpyWare is pointed at it too). The sample file is left as it is."
-elif [ -f "$LIST" ]; then note "Favorites list: $LIST ($(grep -c '^[[:space:]]*cmd' "$LIST") favorites)"
-else note "Favorites list: $LIST (not there yet; it will be made)"; fi
+  note "Favorites list: $INUSE ($(favn "$INUSE") favorites). AllScan and StumpyWare show this list."
+  note "That file is AllScan's sample file, and AllScan's updates replace it. So the synced list"
+  note "will go in $LIST next to it (AllScan reads that one first, and"
+  note "StumpyWare will be pointed at it too). The sample file itself is not changed."
+elif [ -f "$LIST" ]; then note "Favorites list: $LIST ($(favn "$LIST") favorites). AllScan and StumpyWare show this list."
+else note "Favorites list: not there yet. It will be made as $LIST"; fi
 
 # the main node
 if [ -z "$MASTER" ] && [ -f "$CONF" ]; then MASTER=$(sed -n 's/^MASTER_NODE=\([0-9]*\)$/\1/p' "$CONF" | head -1); fi
 if [ -z "$MASTER" ]; then
   if [ "$YES" = 1 ]; then MASTER=$DEFAULT_MASTER
   else
-    printf '\n  Which node is the MAIN node (the one whose favorites the others copy)?\n  Type its node number and press Enter, or just press Enter for %s: ' "$DEFAULT_MASTER"
+    say ""
+    say "  Which node is your MAIN node?"
+    say "  That is the node you use all the time. Its favorites list is the starting list"
+    say "  for all your nodes, and it collects the changes made on the others."
+    printf '  Type its node number and press Enter, or just press Enter for %s: ' "$DEFAULT_MASTER"
     read -r MASTER </dev/tty 2>/dev/null || MASTER=""
     MASTER=${MASTER//[^0-9]/}
     [ -n "$MASTER" ] || MASTER=$DEFAULT_MASTER
   fi
 fi
 [[ $MASTER =~ ^[0-9]{3,7}$ ]] || die "That main node number does not look right: $MASTER"
-if [ "$MASTER" = "$NODE" ]; then
-  note "Main node: $MASTER - THIS node is the main node. Its list is shared, never changed."
-else
-  note "Main node: $MASTER - this node will copy its list."
-fi
 printf 'MASTER_NODE=%s\nTHIS_NODE=%s\n' "$MASTER" "$NODE" > "$TMPCONF"
-[ -f "$CONF" ] && grep -E '^(MASTER_HOST|KEEP_LOCAL_ADDS)=' "$CONF" >> "$TMPCONF"
+[ -f "$CONF" ] && grep -E '^MASTER_HOST=' "$CONF" >> "$TMPCONF"
+note "Main node: $MASTER$([ "$MASTER" = "$NODE" ] && echo ' (this node)')"
+
+# how often
+if [ -z "$EVERY" ] && [ -f "$TIMERD/every.conf" ] && grep -q '^OnUnitActiveSec=1d' "$TIMERD/every.conf"; then EVERY=daily; fi
+if [ -z "$EVERY" ]; then
+  if [ "$YES" = 1 ] || [ "$MODE" = check ]; then EVERY=hourly
+  else
+    say ""
+    say "  How often should this node check for changes?"
+    say "    1 = every hour       (changes reach your nodes within an hour or two)"
+    say "    2 = every 24 hours   (even less use; changes can take a day or two)"
+    say "  Either way each check is tiny (about 250 bytes, about a second)."
+    printf '  Type 1 or 2 and press Enter, or just press Enter for 1 (every hour): '
+    read -r a </dev/tty 2>/dev/null || a=1
+    case "$a" in 2) EVERY=daily ;; *) EVERY=hourly ;; esac
+  fi
+fi
+note "Checks: $([ "$EVERY" = daily ] && echo 'every 24 hours' || echo 'every hour') (change later with:  sudo favorites-sync --every hourly  or  --every daily)"
 
 PREVIEW=""
-if [ "$MASTER" != "$NODE" ]; then
-  if [ -n "$TSIP" ]; then
-    say ""
-    say "Looking for main node $MASTER on Tailscale (up to a minute)..."
-    PREVIEW=$(FS_CONF=$TMPCONF bash "$TMPBIN" --preview 2>&1)
-    printf '%s\n' "$PREVIEW" | sed 's/^/    /'
-    if grep -q 'Could not reach' <<<"$PREVIEW"; then
-      warn "main node $MASTER was not found. Install Favorites Sync on node $MASTER FIRST, then here."
-      warn "(If you install here anyway, this node keeps its list until the main node is there.)"
-    fi
+if [ "$MASTER" != "$NODE" ] && [ -n "$TSIP" ]; then
+  say ""
+  say "  Looking for main node $MASTER on Tailscale (this can take up to a minute)..."
+  PREVIEW=$(FS_CONF=$TMPCONF bash "$TMPBIN" --preview 2>&1)
+  if grep -q 'Could not reach' <<<"$PREVIEW"; then
+    warn "main node $MASTER was NOT found. Install Favorites Sync on node $MASTER first, then here."
+    warn "(If you install here anyway, this node keeps its list as it is until node $MASTER is there.)"
+  else
+    note "Main node $MASTER: found ($(sed -n 's/^Main node [0-9]* found at \([^ ]*\) with \([0-9]*\) favorites\./\1, \2 favorites/p' <<<"$PREVIEW"))"
   fi
 fi
 
+# ----------------------------------------------------------------------
+#  What will happen, in plain words
+# ----------------------------------------------------------------------
 say ""
-say "Files this installer adds (each has the line '$MARK' where it can):"
-note "$BIN  (the sync program; run  sudo favorites-sync --help)"
-note "$UNIT and $TIMER  (runs 2 minutes after start-up, then every 15 minutes)"
-[ "$HAVE_APACHE" = 1 ] && note "$APCONF  (lets only Tailscale and this node read the shared list)"
-[ "$HAVE_APACHE" = 1 ] && note "$WEB/  (this node's shared list: favorites.ini, descriptions.txt, info.json)"
-note "$CONF  (settings: main node $MASTER, this node $NODE)"
-note "$EXTRAS  (favorites for this node only; starts empty)"
-note "$DATA/  (backups of your list, newest 30 kept) and $LOGF"
-if [ "$MASTER" != "$NODE" ]; then
-  say ""
-  say "On THIS node the favorites list will be replaced with the main node's list"
-  say "(after a backup), now and every 15 minutes. Favorites you add here later by"
-  say "hand are kept as extras. To add a favorite on ALL nodes, add it on node $MASTER."
+say "STEP 2: What installing does on node $NODE"
+if [ "$MASTER" = "$NODE" ]; then
+  say "  - This is the MAIN node. Its favorites list is the starting list for all your"
+  say "    nodes. It is NOT replaced."
+  say "  - When you add, delete or rename a favorite on one of your other nodes, that"
+  say "    change is added to this node's list too (a backup is made first)."
+else
+  say "  - Right away, this node's favorites list is REPLACED by main node $MASTER's list."
+  say "    The list as it is now is saved first, in $BK/"
+  ONLY=$(sed -n '/^On this node but not on the main node/,$p' <<<"$PREVIEW" | grep '^    ')
+  if [ -n "$ONLY" ]; then
+    if [ "$KEEPMINE" = 1 ]; then
+      say "    These favorites are only on this node. You asked to keep them (--keep-mine), so"
+      say "    they stay on this node only, at the end of the list:"
+    else
+      say "    These favorites are only on this node, so they will go away (they stay in"
+      say "    that saved copy):"
+    fi
+    sed 's/^    /      /' <<<"$ONLY"
+  fi
+  say "  - After that: add, delete or rename a favorite on ANY of your nodes, and all"
+  say "    of them get the change. A deleted favorite stays deleted."
+  say "  - If two nodes change the same favorite at the same time, the main node wins."
+  say "  - If main node $MASTER is off or out of reach, nothing is changed here."
 fi
+say "  - How often: it checks $([ "$EVERY" = daily ] && echo 'once every 24 hours' || echo 'once an hour'), and 2 minutes after the node starts."
+say "    Each check takes about a second and reads one tiny file (about 250 bytes)."
+say "    Nothing runs between checks. To sync right away:  sudo favorites-sync --now"
+say "  - Not touched: rpt.conf, Asterisk, AllScan's and StumpyWare's programs, and"
+say "    Apache's own settings."
+say ""
+say "  Files it adds:"
+note "$BIN  (the sync program)"
+note "$UNIT and $TIMER  (the check $([ "$EVERY" = daily ] && echo 'every 24 hours' || echo 'every hour'))"
+[ "$HAVE_APACHE" = 1 ] && note "$APCONF and $WEB/  (this node's shared list; only your Tailscale nodes can read it)"
+note "$CONF  (this node $NODE, main node $MASTER)"
+[ "$MASTER" != "$NODE" ] && note "$EXTRAS  (favorites for this node only; starts empty)"
+note "$DATA/  (saved copies of the list, newest 30) and $LOGF"
 
 if [ "$MODE" = check ]; then
   say ""
@@ -787,25 +1043,27 @@ fi
 for f in "$BIN" "$UNIT" "$TIMER" "$APCONF"; do
   ours "$f" || die "$f is already there and was not made by this installer. Nothing was changed."
 done
-ask "Install ASL3 Favorites Sync $VERSION on node $NODE (main node $MASTER)?" || { say "Cancelled. Nothing was changed."; exit 0; }
+ask "Install ASL3 Favorites Sync $VERSION on node $NODE now?" || { say "Stopped. Nothing was changed."; exit 0; }
 
 say ""
-say "Installing:"
+say "STEP 3: Installing"
 # a safety copy of the list as it is now, before anything else
 mkdir -p "$BK/install-$STAMP"
 for f in "$LIST" "$INUSE"; do
-  [ -n "$f" ] && [ -f "$f" ] && cp -p "$f" "$BK/install-$STAMP/" && note "your list as it is now: $BK/install-$STAMP/$(basename "$f")"
+  [ -n "$f" ] && [ -f "$f" ] && cp -p "$f" "$BK/install-$STAMP/" && printf '%s\n' "$f" >> "$BK/install-$STAMP/where.txt" && note "saved your list as it is now: $BK/install-$STAMP/$(basename "$f")"
 done
-[ -f /var/lib/connect-lookup/panel/favorites-file.txt ] && cp -p /var/lib/connect-lookup/panel/favorites-file.txt "$BK/install-$STAMP/"
-[ -f /var/lib/connect-lookup/panel/favorites-desc.txt ] && cp -p /var/lib/connect-lookup/panel/favorites-desc.txt "$BK/install-$STAMP/"
+[ -f "$LIST" ] || printf '%s\n' "$LIST" > "$BK/install-$STAMP/made.txt"   # a list file this install makes (taken away by --put-back)
+for f in /var/lib/connect-lookup/panel/favorites-file.txt /var/lib/connect-lookup/panel/favorites-desc.txt; do
+  [ -f "$f" ] && cp -p "$f" "$BK/install-$STAMP/" && printf '%s\n' "$f" >> "$BK/install-$STAMP/where.txt"
+done
 CHANGED=1
 
 install -m 755 "$TMPBIN" "$BIN" && note "$BIN"
 install -d -m 755 "$DATA" "$DATA/backups" "$EXDIR"
 if [ ! -f "$EXTRAS" ]; then
   cat > "$EXTRAS" <<'EOF_EXTRAS'
-; ASL3 Favorites Sync - extra favorites for THIS node only.
-; They are added at the end of the main node's list on every sync.
+; ASL3 Favorites Sync - favorites for THIS node only.
+; They are put at the end of this node's list on every sync, and are not sent to other nodes.
 ; Same layout as AllScan's favorites.ini, two lines each, for example:
 ;
 ; label[] = "W1AW Test Hub 12345"
@@ -813,10 +1071,8 @@ if [ ! -f "$EXTRAS" ]; then
 EOF_EXTRAS
   chmod 644 "$EXTRAS"
 fi
-note "$EXTRAS"
 printf '# ASL3 Favorites Sync settings (change the main node with: sudo favorites-sync --set-master NODE)\n' > "$CONF.new"
 cat "$TMPCONF" >> "$CONF.new"
-grep -q '^KEEP_LOCAL_ADDS=' "$CONF.new" || echo 'KEEP_LOCAL_ADDS=yes' >> "$CONF.new"
 grep -q '^MASTER_HOST=' "$CONF.new" || printf '# MASTER_HOST= blank finds the main node by itself; or type its Tailscale name or address\nMASTER_HOST=\n' >> "$CONF.new"
 mv -f "$CONF.new" "$CONF" && chmod 644 "$CONF" && note "$CONF"
 
@@ -825,37 +1081,35 @@ if [ "$HAVE_APACHE" = 1 ]; then
   emit_apconf > "$APCONF" && chmod 644 "$APCONF"
   a2enconf -q favorites-sync >/dev/null 2>&1
   if apache2ctl configtest >/dev/null 2>&1; then
-    if systemctl reload apache2 >/dev/null 2>&1; then note "$APCONF (Apache reloaded)"; else warn "Apache could not be reloaded. Run:  sudo systemctl reload apache2"; fi
+    if systemctl reload apache2 >/dev/null 2>&1; then note "$APCONF (web server reloaded)"; else warn "the web server could not be reloaded. Run:  sudo systemctl reload apache2"; fi
   else
-    a2disconf -q favorites-sync >/dev/null 2>&1; rm -f "$APCONF"
-    warn "Apache did not accept the new setting, so it was taken out again. This node will not share its list."
+    a2disconf -q favorites-sync >/dev/null 2>&1; rm -f -- "$APCONF"
+    warn "the web server did not accept the new setting, so it was taken out again. This node's own changes cannot be shared."
   fi
 fi
 
 emit_unit > "$UNIT"; emit_timer > "$TIMER"; chmod 644 "$UNIT" "$TIMER"
+if [ "$EVERY" = daily ]; then
+  install -d -m 755 "$TIMERD"
+  printf '# favorites-sync-installer-v1\n# how often ASL3 Favorites Sync runs by itself (sudo favorites-sync --every ...)\n[Timer]\nOnUnitActiveSec=\nOnUnitActiveSec=1d\n' > "$TIMERD/every.conf"
+else
+  [ -f "$TIMERD/every.conf" ] && ours "$TIMERD/every.conf" && rm -f -- "$TIMERD/every.conf"
+fi
 systemctl daemon-reload 2>/dev/null
 note "$UNIT and $TIMER"
 
-# first time on a node that is not the main node: favorites only here
-if [ "$MASTER" != "$NODE" ] && grep -q '^On this node but not on the main node' <<<"$PREVIEW"; then
-  say ""
-  say "  These favorites are on this node but NOT on main node $MASTER:"
-  sed -n '/^On this node but not on the main node/,/^[^ ]/p' <<<"$PREVIEW" | grep '^    ' | sed 's/^/  /'
-  if [ "$YES" = 1 ]; then KEEP=y
-  else
-    printf '\n  Keep them on this node too (as extras)?\n  Type  y  to keep them, or press Enter to let the main node'"'"'s list replace them\n  (they stay in the backup): '
-    read -r KEEP </dev/tty 2>/dev/null || KEEP=y
-  fi
-  case "$KEEP" in y|Y|yes|YES|Yes) "$BIN" --keep-local | sed 's/^/  - /' ;; *) note "not kept (they are in $BK/install-$STAMP)" ;; esac
+if [ "$MASTER" != "$NODE" ] && [ "$KEEPMINE" = 1 ] && [ -n "$ONLY" ]; then
+  "$BIN" --keep-mine | sed 's/^/  - /'
 fi
 
 say ""
 say "First sync:"
-"$BIN" | sed 's/^/  - /'
-systemctl enable --now favorites-sync.timer >/dev/null 2>&1 && note "timer on: runs 2 minutes after start-up, then every 15 minutes"
+"$BIN" --now | sed 's/^/  - /'
+systemctl enable --now favorites-sync.timer >/dev/null 2>&1 && systemctl restart favorites-sync.timer >/dev/null 2>&1
+note "the check $([ "$EVERY" = daily ] && echo 'every 24 hours' || echo 'every hour') is on (and 2 minutes after the node starts)"
 
 say ""
 say "Done. ASL3 Favorites Sync $VERSION is installed on node $NODE."
-say "See how it is doing any time with:   sudo favorites-sync --status"
 [ "$MASTER" != "$NODE" ] && say "Reload the AllScan or StumpyWare page to see the list."
+say "To see how it is doing:   sudo favorites-sync --status"
 exit 0

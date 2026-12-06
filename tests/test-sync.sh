@@ -1,26 +1,30 @@
 #!/bin/bash
-# Runs the sync program for a fake main node and a fake other node in a temp folder,
-# with the main node's shared folder served on 127.0.0.1. Changes nothing on the machine.
+# Runs the sync program for a fake main node and two fake other nodes in a temp folder.
+# Each node's shared folder is served on 127.0.0.1. Changes nothing on the machine.
 #   bash tests/test-sync.sh
 set -u
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 T=$(mktemp -d)
 BIN=$T/favorites-sync; sed 's/@VERSION@/test/' src/favorites-sync.sh > "$BIN"
-M=$T/master; F=$T/follower
-PORT=$((18000 + RANDOM % 2000))
-fail=0
+M=$T/main; A=$T/nodeA; B=$T/nodeB
+PORT=$((18000 + RANDOM % 2000)); PA=$((PORT + 10)); PB=$((PORT + 11))
+fail=0; PIDS=""
 ok()  { echo "  ok   $*"; }
 bad() { echo "  FAIL $*"; fail=1; }
 check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
+trap 'kill $PIDS 2>/dev/null' EXIT; echo "T=$T"
 
-mkapp() {   # $1 root: a fake AllScan + StumpyWare
+mkapp() {   # $1 root: a fake AllScan + StumpyWare node
   mkdir -p "$1/var/www/html/allscan/api" "$1/var/www/html/allscan/include" "$1/var/www/html/favorites-sync" "$1/var/lib/connect-lookup/panel" "$1/etc"
   touch "$1/var/www/html/allscan/api/index.php" "$1/var/www/html/allscan/include/viewUtils.php"
   echo "/var/www/html/allscan/favorites.ini" > "$1/var/lib/connect-lookup/panel/favorites-file.txt"
 }
-mkapp "$M"; mkapp "$F"
+serve() { ( cd "$1/var/www/html" && exec python3 -m http.server "$2" --bind 127.0.0.1 >/dev/null 2>&1 ) & PIDS="$PIDS $!"; }
+mkapp "$M"; mkapp "$A"; mkapp "$B"
 cat > "$M/var/www/html/allscan/favorites.ini" <<'INI'
 [general]
+label[] = " === SELECT ==="
+cmd[] = " "
 label[] = "East Coast Reflector 27339"
 cmd[] = "rpt cmd %node% ilink 3 27339"
 label[] = "K4JDR Raleigh 42235"
@@ -29,154 +33,163 @@ label[] = "Disconnect all"
 cmd[] = "rpt cmd %node% ilink 6 0"
 INI
 printf '27339|Big reflector\n' > "$M/var/lib/connect-lookup/panel/favorites-desc.txt"
-cat > "$F/var/www/html/allscan/favorites.ini" <<'INI'
-[general]
-label[] = "Old one 11111"
-cmd[] = "rpt cmd %node% ilink 3 11111"
-INI
-printf '11111|old desc\n27339|follower desc\n' > "$F/var/lib/connect-lookup/panel/favorites-desc.txt"
+printf '[general]\nlabel[] = "Old one 11111"\ncmd[] = "rpt cmd %%node%% ilink 3 11111"\n' > "$A/var/www/html/allscan/favorites.ini"
+printf '11111|old desc\n27339|A desc\n' > "$A/var/lib/connect-lookup/panel/favorites-desc.txt"
+printf '[general]\nlabel[] = "B only 22222"\ncmd[] = "rpt cmd %%node%% ilink 3 22222"\n' > "$B/var/www/html/allscan/favorites.ini"
 printf 'MASTER_NODE=684972\nTHIS_NODE=684972\n' > "$M/etc/favorites-sync.conf"
-printf 'MASTER_NODE=684972\nTHIS_NODE=684973\nKEEP_LOCAL_ADDS=yes\nMASTER_HOST=\n' > "$F/etc/favorites-sync.conf"
-
-( cd "$M/var/www/html" && exec python3 -m http.server "$PORT" --bind 127.0.0.1 >/dev/null 2>&1 ) & SRV=$!
-trap 'kill $SRV 2>/dev/null; rm -rf "$T"' EXIT
+printf 'MASTER_NODE=684972\nTHIS_NODE=684973\n' > "$A/etc/favorites-sync.conf"
+printf 'MASTER_NODE=684972\nTHIS_NODE=684971\n' > "$B/etc/favorites-sync.conf"
+serve "$M" $PORT; serve "$A" $PA; serve "$B" $PB
 sleep 1
-export FS_TEST_PEERS="127.0.0.1:1 127.0.0.1:$PORT"
-mrun() { FS_ROOT=$M bash "$BIN" "$@"; }
-frun() { FS_ROOT=$F bash "$BIN" "$@"; }
-FL=$F/var/www/html/allscan/favorites.ini
+mrun() { FS_TEST_PEERS="127.0.0.1:1 127.0.0.1:$PA 127.0.0.1:$PB" FS_ROOT=$M bash "$BIN" "$@"; }
+arun() { FS_TEST_PEERS="127.0.0.1:1 127.0.0.1:$PORT" FS_ROOT=$A bash "$BIN" "$@"; }
+brun() { FS_TEST_PEERS="127.0.0.1:$PORT" FS_ROOT=$B bash "$BIN" "$@"; }
+ML=$M/var/www/html/allscan/favorites.ini; AL=$A/var/www/html/allscan/favorites.ini; BL=$B/var/www/html/allscan/favorites.ini
+addfav() { printf 'label[] = "%s"\ncmd[] = "rpt cmd %%node%% ilink 3 %s"\n' "$2" "$3" >> "$1"; }
+delfav() { sed -i "/ $2\"\$/{N;d}" "$1"; }   # deletes the label line ending in the node number and the cmd line after it
 
 echo "1. main node shares its list"
 mrun >/dev/null
-check "info.json says node 684972" 'grep -q "\"node\":\"684972\"" "$M/var/www/html/favorites-sync/info.json"'
-check "descriptions shared" '[ -f "$M/var/www/html/favorites-sync/descriptions.txt" ]'
-check "main node list not changed" 'grep -q "rpt cmd 684972 ilink 3 42235" "$M/var/www/html/allscan/favorites.ini"'
+check "info.json names node and main" 'grep -q "\"node\":\"684972\",\"main\":\"684972\"" "$M/var/www/html/favorites-sync/info.json"'
+check "main node list not changed" 'grep -q "rpt cmd 684972 ilink 3 42235" "$ML"'
 
 echo "2. preview changes nothing"
-before=$(cat "$FL")
-out=$(frun --preview)
+before=$(cat "$AL"); out=$(arun --preview)
 check "preview lists the node-only favorite" 'grep -q "Old one 11111" <<<"$out"'
-check "list untouched by preview" '[ "$(cat "$FL")" = "$before" ]'
+check "list untouched by preview" '[ "$(cat "$AL")" = "$before" ]'
 
-echo "3. keep-local, then first sync"
-frun --keep-local >/dev/null
-check "11111 put in extras" 'grep -q "ilink 3 11111" "$F/etc/favorites-sync/extras.ini"'
-frun >/dev/null
-check "follower has 27339" 'grep -q "ilink 3 27339" "$FL"'
-check "main node number became %node%" 'grep -q "rpt cmd %node% ilink 3 42235" "$FL" && ! grep -q "684972" "$FL"'
-check "extras section at the end with 11111" 'sed -n "/\[favorites-sync-extras\]/,\$p" "$FL" | grep -q 11111'
-check "backup made" 'ls "$F/var/lib/favorites-sync/backups/"favorites-*.bak >/dev/null 2>&1'
-check "php reads the new list" 'php -r "exit(parse_ini_file(\$argv[1], true) === false ? 1 : 0);" "$FL"'
-check "desc: main wins for 27339" 'grep -qx "27339|Big reflector" "$F/var/lib/connect-lookup/panel/favorites-desc.txt"'
-check "desc: local 11111 kept" 'grep -qx "11111|old desc" "$F/var/lib/connect-lookup/panel/favorites-desc.txt"'
-check "follower publishes without extras" '! grep -q 11111 "$F/var/www/html/favorites-sync/favorites.ini"'
+echo "3. joining: the main node's list replaces the node's list"
+arun >/dev/null; brun >/dev/null
+check "A has 27339 and not 11111" 'grep -q "ilink 3 27339" "$AL" && ! grep -q 11111 "$AL"'
+check "main number became %node%" 'grep -q "rpt cmd %node% ilink 3 42235" "$AL" && ! grep -q 684972 "$AL"'
+check "B has 27339 and not 22222" 'grep -q "ilink 3 27339" "$BL" && ! grep -q 22222 "$BL"'
+check "backup made" 'ls "$A/var/lib/favorites-sync/backups/"favorites-*.bak >/dev/null 2>&1'
+check "php reads the new list" 'php -r "exit(parse_ini_file(\$argv[1], true) === false ? 1 : 0);" "$AL"'
+check "desc: main wins for 27339, local 11111 kept" 'grep -qx "27339|Big reflector" "$A/var/lib/connect-lookup/panel/favorites-desc.txt" && grep -qx "11111|old desc" "$A/var/lib/connect-lookup/panel/favorites-desc.txt"'
 
-echo "4. second sync changes nothing"
-n1=$(ls "$F/var/lib/favorites-sync/backups" | wc -l)
-out=$(frun)
-check "says already matches" 'grep -q "Already matches" <<<"$out"'
-check "only info.json was read (list not downloaded)" 'grep -q "Nothing downloaded" <<<"$out"'
-check "no new backup" '[ "$(ls "$F/var/lib/favorites-sync/backups" | wc -l)" = "$n1" ]'
+echo "4. idle sync downloads nothing"
+out=$(arun)
+check "only info.json read" 'grep -q "Nothing downloaded" <<<"$out"'
 
-echo "5. favorite added by hand on the follower is kept"
-printf 'label[] = "Added here 22222"\ncmd[] = "rpt cmd %%node%% ilink 3 22222"\n' >> "$FL"
-frun >/dev/null
-check "22222 still in list" 'grep -q "ilink 3 22222" "$FL"'
-check "22222 now in extras" 'grep -q "ilink 3 22222" "$F/etc/favorites-sync/extras.ini"'
+echo "5. a favorite added on node A reaches every node"
+addfav "$AL" "Added on A 33333" 33333
+out=$(arun); check "A sends 1 change" 'grep -q "1 change(s) made here are being sent" <<<"$out" && grep -q 33333 "$AL"'
+out=$(mrun); check "main takes it in" 'grep -q "Took in 1 change" <<<"$out" && grep -q "ilink 3 33333" "$ML"'
+arun >/dev/null; check "A: change done (nothing waiting)" '[ ! -s "$A/var/lib/favorites-sync/outbox.txt" ]'
+brun >/dev/null; check "B has it" 'grep -q "ilink 3 33333" "$BL"'
+out=$(mrun); check "main does not take it twice" '! grep -q "Took in" <<<"$out" && [ "$(grep -c "ilink 3 33333" "$ML")" = 1 ]'
 
-echo "6. main node adds and deletes"
-sed -i '/East Coast/,+1d' "$M/var/www/html/allscan/favorites.ini"
-printf 'label[] = "New hub 33333"\ncmd[] = "rpt cmd %%node%% ilink 3 33333"\n' >> "$M/var/www/html/allscan/favorites.ini"
-mrun >/dev/null; frun >/dev/null
-check "33333 arrived" 'grep -q "ilink 3 33333" "$FL"'
-check "27339 removed (deleted on main)" '! grep -q "ilink 3 27339" "$FL"'
-check "extras still there" 'grep -q 22222 "$FL" && grep -q 11111 "$FL"'
+echo "6. a favorite deleted on node B is deleted everywhere and stays deleted"
+delfav "$BL" 27339
+brun >/dev/null; mrun >/dev/null; arun >/dev/null; brun >/dev/null
+check "gone on main, A and B" '! grep -q 27339 "$ML" && ! grep -q 27339 "$AL" && ! grep -q 27339 "$BL"'
+arun >/dev/null; mrun >/dev/null; brun >/dev/null
+check "still gone after more syncs" '! grep -q 27339 "$ML" && ! grep -q 27339 "$AL" && ! grep -q 27339 "$BL"'
 
-echo "6b. an extra deleted by hand is not put back"
-sed -i '/Added here 22222/,+1d' "$FL"
-frun >/dev/null
-check "22222 gone from list" '! grep -q 22222 "$FL"'
-check "22222 gone from extras" '! grep -q 22222 "$F/etc/favorites-sync/extras.ini"'
-check "11111 still kept" 'grep -q 11111 "$FL" && grep -q 11111 "$F/etc/favorites-sync/extras.ini"'
-check "main-node favorite deleted here comes back" 'sed -i "/New hub 33333/,+1d" "$FL"; frun >/dev/null; grep -q 33333 "$FL"'
+echo "7. a favorite renamed on the main node: new name everywhere"
+sed -i 's/K4JDR Raleigh 42235/K4JDR Raleigh NC 42235/' "$ML"
+mrun >/dev/null; arun >/dev/null; brun >/dev/null
+check "A and B have the new name" 'grep -q "Raleigh NC" "$AL" && grep -q "Raleigh NC" "$BL"'
+out=$(mrun); check "main did not get it back as a change" '! grep -q "Took in" <<<"$out"'
 
-echo "7. main node unreachable: list kept"
-before=$(cat "$FL")
-rm -f "$F/var/lib/favorites-sync/master-host"; out=$(FS_TEST_PEERS="127.0.0.1:1" FS_ROOT=$F bash "$BIN" 2>&1)
-check "message says kept" 'grep -q "Kept the current list" <<<"$out"'
-check "list unchanged" '[ "$(cat "$FL")" = "$before" ]'
+echo "8. same favorite changed on A and on the main node: the main node wins"
+sed -i 's/Added on A 33333/A name 33333/' "$AL"; arun >/dev/null
+sed -i 's/Added on A 33333/Main name 33333/' "$ML"
+out=$(mrun); check "main says it did not take A's change" 'grep -q "main node wins" <<<"$out" && grep -q "Main name 33333" "$ML"'
+arun >/dev/null; brun >/dev/null
+check "A and B show the main node's name" 'grep -q "Main name 33333" "$AL" && grep -q "Main name 33333" "$BL" && [ ! -s "$A/var/lib/favorites-sync/outbox.txt" ]'
 
-echo "8. empty main list is refused"
-cp "$M/var/www/html/allscan/favorites.ini" "$T/m.bak"
-printf '[general]\n' > "$M/var/www/html/allscan/favorites.ini"; mrun >/dev/null
-before=$(cat "$FL")
-out=$(frun 2>&1)
-check "refused" 'grep -q "empty" <<<"$out" && [ "$(cat "$FL")" = "$before" ]'
-cp "$T/m.bak" "$M/var/www/html/allscan/favorites.ini"; mrun >/dev/null
+echo "9. extras: on node A only"
+mkdir -p "$A/etc/favorites-sync"; printf 'label[] = "A extra 44444"\ncmd[] = "rpt cmd %%node%% ilink 3 44444"\n' >> "$A/etc/favorites-sync/extras.ini"
+arun >/dev/null; mrun >/dev/null; brun >/dev/null
+check "A has it at the end" 'sed -n "/\[favorites-sync-extras\]/,\$p" "$AL" | grep -q 44444'
+check "main and B do not" '! grep -q 44444 "$ML" && ! grep -q 44444 "$BL"'
+check "not published by A" '! grep -q 44444 "$A/var/www/html/favorites-sync/favorites.ini"'
+delfav "$AL" 44444; arun >/dev/null
+check "extra deleted by hand stays deleted" '! grep -q 44444 "$AL" && ! grep -q 44444 "$A/etc/favorites-sync/extras.ini"'
 
-echo "9. half download is refused"
-echo 'label[] = "x"' >> "$M/var/www/html/favorites-sync/favorites.ini"   # file no longer matches its sha256
-sed -i 's/"sha256":"[0-9a-f]*"/"sha256":"0000"/' "$M/var/www/html/favorites-sync/info.json"   # and info.json says it changed
-out=$(frun 2>&1)
-check "refused" 'grep -q "did not download whole" <<<"$out"'
-mrun >/dev/null; rm -f "$M/var/www/html/favorites-sync/info.json"; mrun >/dev/null
+echo "10. main node out of reach: changes wait, then spread"
+addfav "$BL" "Added while main down 55555" 55555
+rm -f "$B/var/lib/favorites-sync/master-host"
+out=$(FS_TEST_PEERS="127.0.0.1:1" FS_ROOT=$B bash "$BIN" 2>&1)
+check "B keeps its list and says it will send" 'grep -q "will be sent when it is back" <<<"$out" && grep -q 55555 "$BL"'
+mrun >/dev/null; arun >/dev/null
+check "after main is back: A has it" 'grep -q 55555 "$AL" && grep -q 55555 "$ML"'
 
-echo "10. pause, restore, resume"
-frun --pause >/dev/null
-check "paused" '[ -f "$F/var/lib/favorites-sync/paused" ] && grep -q Paused <<<"$(frun)"'
-b=$(ls -1 "$F/var/lib/favorites-sync/backups" | grep ^favorites- | sort | head -1)
-frun --restore "$b" >/dev/null
-check "oldest backup is back (has Old one 11111 only)" 'grep -q 11111 "$FL" && ! grep -q 33333 "$FL"'
-frun --resume >/dev/null
-check "resumed and synced" 'grep -q 33333 "$FL" && [ ! -f "$F/var/lib/favorites-sync/paused" ]'
+echo "11. empty main list is refused"
+cp "$ML" "$T/m.bak"
+before=$(cat "$AL")
+printf '[general]\n\n' > "$M/var/www/html/favorites-sync/favorites.ini"
+sed -i "s/\"sha256\":\"[0-9a-f]*\"/\"sha256\":\"$(sha256sum < "$M/var/www/html/favorites-sync/favorites.ini" | cut -d' ' -f1)\"/" "$M/var/www/html/favorites-sync/info.json"
+out=$(arun 2>&1)
+check "refused and A unchanged" 'grep -q "empty" <<<"$out" && [ "$(cat "$AL")" = "$before" ]'
+rm -f "$M/var/www/html/favorites-sync/info.json"; mrun >/dev/null
 
-echo "11. change main node"
-out=$(frun --set-master 684999 2>&1)
-check "not found, kept" 'grep -q "Could not reach main node 684999" <<<"$out" && grep -q 33333 "$FL"'
-frun --set-master 684972 >/dev/null
+echo "12. half download is refused"
+echo 'label[] = "x"' >> "$M/var/www/html/favorites-sync/favorites.ini"
+sed -i 's/"sha256":"[0-9a-f]*"/"sha256":"0000"/' "$M/var/www/html/favorites-sync/info.json"
+out=$(arun 2>&1); check "refused" 'grep -q "did not download whole" <<<"$out"'
+rm -f "$M/var/www/html/favorites-sync/info.json" "$M/var/www/html/favorites-sync/favorites.ini"; mrun >/dev/null; arun >/dev/null
 
-echo "12. StumpyWare only (no AllScan)"
+echo "13. restore an old list on the main node, then resume: it spreads"
+b=$(ls -1 "$M/var/lib/favorites-sync/backups" | grep ^favorites- | sort | head -1)
+mrun --restore "$b" >/dev/null
+check "paused after restore" '[ -f "$M/var/lib/favorites-sync/paused" ]'
+mrun --resume >/dev/null; arun >/dev/null
+check "A has the restored list (27339 back, 33333 gone)" 'grep -q 27339 "$AL" && ! grep -q 33333 "$AL"'
+
+echo "14. pause"
+arun --pause >/dev/null
+check "paused message" 'arun | grep -q Paused'
+arun --resume >/dev/null
+
+echo "15. change main node"
+out=$(arun --set-master 684999 2>&1)
+check "not found, kept" 'grep -q "Could not reach main node 684999" <<<"$out" && grep -q 27339 "$AL"'
+arun --set-master 684972 >/dev/null
+check "back on 684972" 'arun --status | grep -q "Main node:   684972"'
+
+echo "16. StumpyWare only (no AllScan)"
 S=$T/swonly; mkdir -p "$S/var/lib/connect-lookup/panel" "$S/etc" "$S/var/www/html"
 printf 'MASTER_NODE=684972\nTHIS_NODE=684974\n' > "$S/etc/favorites-sync.conf"
-FS_ROOT=$S bash "$BIN" >/dev/null
-check "panel list made" 'grep -q 33333 "$S/var/lib/connect-lookup/panel/favorites.ini"'
+FS_TEST_PEERS="127.0.0.1:$PORT" FS_ROOT=$S bash "$BIN" >/dev/null
+check "panel list made" 'grep -q 27339 "$S/var/lib/connect-lookup/panel/favorites.ini"'
 
-echo "12b. list in AllScan's sample file (edited by the owner), StumpyWare pointing at it"
+echo "17. list in AllScan's sample file (edited by the owner), StumpyWare pointing at it"
 X=$T/sample; mkapp "$X"
-printf '[general]\nlabel[] = "Mine 44444"\ncmd[] = "rpt cmd %%node%% ilink 3 44444"\n' > "$X/var/www/html/allscan/favorites-Sample.ini"
+printf '[general]\nlabel[] = "Mine 66666"\ncmd[] = "rpt cmd %%node%% ilink 3 66666"\n' > "$X/var/www/html/allscan/favorites-Sample.ini"
 echo "/var/www/html/allscan/favorites-Sample.ini" > "$X/var/lib/connect-lookup/panel/favorites-file.txt"
-printf 'MASTER_NODE=684972\nTHIS_NODE=684973\n' > "$X/etc/favorites-sync.conf"
+printf 'MASTER_NODE=684972\nTHIS_NODE=684975\n' > "$X/etc/favorites-sync.conf"
 xs=$(cat "$X/var/www/html/allscan/favorites-Sample.ini")
-out=$(FS_ROOT=$X bash "$BIN" --status)
+xrun() { FS_TEST_PEERS="127.0.0.1:$PORT" FS_ROOT=$X bash "$BIN" "$@"; }
+out=$(xrun --status)
 check "status names favorites.ini and the sample in use" 'grep -q "List file:   $X/var/www/html/allscan/favorites.ini" <<<"$out" && grep -q "in use now: .*favorites-Sample.ini" <<<"$out"'
-out=$(FS_ROOT=$X bash "$BIN" --preview)
-check "preview lists 44444 from the sample" 'grep -q "Mine 44444" <<<"$out"'
-FS_ROOT=$X bash "$BIN" --keep-local >/dev/null
-FS_ROOT=$X bash "$BIN" >/dev/null
-check "favorites.ini made with main list + 44444" 'grep -q 33333 "$X/var/www/html/allscan/favorites.ini" && grep -q 44444 "$X/var/www/html/allscan/favorites.ini"'
+check "preview lists 66666 from the sample" 'xrun --preview | grep -q "Mine 66666"'
+xrun --keep-mine >/dev/null; xrun >/dev/null
+check "favorites.ini made with main list + kept 66666" 'grep -q 27339 "$X/var/www/html/allscan/favorites.ini" && grep -q 66666 "$X/var/www/html/allscan/favorites.ini"'
 check "sample file not touched" '[ "$(cat "$X/var/www/html/allscan/favorites-Sample.ini")" = "$xs" ]'
 check "StumpyWare pointer moved to favorites.ini" 'grep -qx "/var/www/html/allscan/favorites.ini" "$X/var/lib/connect-lookup/panel/favorites-file.txt"'
-check "second run matches" 'FS_ROOT=$X bash "$BIN" | grep -q "Already matches"'
+check "kept extra is not sent to the main node" '[ ! -s "$X/var/lib/favorites-sync/outbox.txt" ] && xrun | grep -q "Nothing downloaded"'
 U=$T/untouched; mkapp "$U"; rm -f "$U/var/lib/connect-lookup/panel/favorites-file.txt"
-{ printf '[general]\nlabel[] = " === SELECT ==="\ncmd[] = " "\n'; for i in $(seq 1 25); do printf 'label[] = "S %s"\ncmd[] = "rpt cmd %%node%% ilink 3 5%04d"\n' $i $i; done; } > "$U/var/www/html/allscan/favorites-Sample.ini"
-printf 'MASTER_NODE=684972\nTHIS_NODE=684971\n' > "$U/etc/favorites-sync.conf"
-check "untouched sample counts as no list" 'FS_ROOT=$U bash "$BIN" --preview | grep -q "not there yet" && ! FS_ROOT=$U bash "$BIN" --preview | grep -q "S 1"'
+{ printf '[general]\nlabel[] = " === SELECT ==="\ncmd[] = " "\n'; for i in $(seq 1 25); do printf 'label[] = "S %s"\ncmd[] = "rpt cmd %%node%% ilink 3 5%04d"\n' "$i" "$i"; done; } > "$U/var/www/html/allscan/favorites-Sample.ini"
+printf 'MASTER_NODE=684972\nTHIS_NODE=684976\n' > "$U/etc/favorites-sync.conf"
+check "untouched sample counts as no list" 'FS_TEST_PEERS="127.0.0.1:$PORT" FS_ROOT=$U bash "$BIN" --preview | grep -q "not there yet"'
 
-echo "12c. main node whose Apache sends http to https (self-signed certificate)"
+echo "18. main node whose Apache sends http to https (self-signed certificate)"
 if command -v openssl >/dev/null; then
   openssl req -x509 -newkey rsa:2048 -nodes -keyout "$T/k.pem" -out "$T/c.pem" -days 1 -subj "/CN=vm1585.example" >/dev/null 2>&1
   HP=$((PORT + 1)); SP=$((PORT + 2))
-  python3 -I tests/https-redirect-server.py "$M/var/www/html" $HP $SP "$T/c.pem" "$T/k.pem" & SRV2=$!
+  python3 -I tests/https-redirect-server.py "$M/var/www/html" $HP $SP "$T/c.pem" "$T/k.pem" & PIDS="$PIDS $!"
   sleep 1
-  H=$T/httpsfollower; mkapp "$H"
+  H=$T/httpsnode; mkapp "$H"
   printf '[general]\nlabel[] = "x 11111"\ncmd[] = "rpt cmd %%node%% ilink 3 11111"\n' > "$H/var/www/html/allscan/favorites.ini"
-  printf 'MASTER_NODE=684972\nTHIS_NODE=684971\n' > "$H/etc/favorites-sync.conf"
+  printf 'MASTER_NODE=684972\nTHIS_NODE=684977\n' > "$H/etc/favorites-sync.conf"
   out=$(FS_TEST_PEERS="127.0.0.1:$HP" FS_ROOT=$H bash "$BIN" 2>&1)
-  check "followed the redirect and copied the list" 'grep -q "Copied main node" <<<"$out" && grep -q 33333 "$H/var/www/html/allscan/favorites.ini"'
-  kill $SRV2 2>/dev/null
+  check "followed the redirect and copied the list" 'grep -q "Updated from main node" <<<"$out" && grep -q 27339 "$H/var/www/html/allscan/favorites.ini"'
 else echo "  (skipped: no openssl)"; fi
 
-echo "13. status works"
-check "status" 'frun --status | grep -q "Main node:   684972"'
+echo "19. status works"
+check "main status lists the other nodes" 'mrun --status | grep -q "Other nodes: .*684973"'
+check "node status" 'arun --status | grep -q "Waiting:     0"'
 
 [ $fail = 0 ] && echo "ALL PASSED" || { echo "SOME FAILED"; exit 1; }
