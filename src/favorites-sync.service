@@ -1,0 +1,12 @@
+# favorites-sync-installer-v1
+# ASL3 Favorites Sync: one sync run (started by favorites-sync.timer)
+[Unit]
+Description=ASL3 Favorites Sync (copy the main node's favorites)
+After=network-online.target tailscaled.service apache2.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/favorites-sync --timer
+TimeoutStartSec=10min
+Nice=10

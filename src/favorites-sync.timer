@@ -1,0 +1,13 @@
+# favorites-sync-installer-v1
+# ASL3 Favorites Sync: 2 minutes after start-up, then every 15 minutes
+[Unit]
+Description=ASL3 Favorites Sync timer
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=15min
+RandomizedDelaySec=60
+Persistent=false
+
+[Install]
+WantedBy=timers.target
