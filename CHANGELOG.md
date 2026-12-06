@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.0 (2026-12-06)
+
+- **Two-way sync.** The main node starts the list; after that a favorite added, deleted
+  or renamed on any node reaches all nodes. Each node shares only its own changes; the
+  main node collects them. Deleted favorites never come back. A clash: the main node wins.
+- **Checks once an hour or once every 24 hours** (asked at install; `--every hourly|daily`
+  later), plus 2 minutes after start-up. Was every 15 minutes. `--now` syncs right away.
+- The installer no longer asks whether to keep a node's own favorites: the main node's
+  list replaces them (they stay in the saved copy). `--keep-mine` keeps them, for that node only.
+- Every installer question and message rewritten in plain words (what it asks, what each
+  answer does, what is changed and what is not).
+- `--uninstall --put-back` also puts back the list from before the first install.
+- Favorite counts now count real favorites (not the " === SELECT ===" line).
+
 ## 0.1.1 (2026-12-06)
 
 - Works with a main node whose Apache sends every http page to https (like the VPS):

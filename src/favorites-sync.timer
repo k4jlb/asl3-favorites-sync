@@ -1,12 +1,13 @@
 # favorites-sync-installer-v1
-# ASL3 Favorites Sync: 2 minutes after start-up, then every 15 minutes
+# ASL3 Favorites Sync: once 2 minutes after start-up, then once an hour.
+# Change how often with:  sudo favorites-sync --every 6h   (or 30min, 1d ...)
 [Unit]
 Description=ASL3 Favorites Sync timer
 
 [Timer]
 OnBootSec=2min
-OnUnitActiveSec=15min
-RandomizedDelaySec=60
+OnUnitActiveSec=1h
+RandomizedDelaySec=2min
 Persistent=false
 
 [Install]
