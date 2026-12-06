@@ -207,11 +207,18 @@ fi
 TMPBIN=$(mktemp); emit_bin | sed "s/@VERSION@/$VERSION/" > "$TMPBIN"
 TMPCONF=$(mktemp)
 trap 'rm -f "$TMPBIN" "$TMPCONF"' EXIT
-LIST=$(FS_CONF=$TMPCONF bash "$TMPBIN" --status 2>/dev/null | sed -n 's/^List file:   //p')
+STATUS=$(FS_CONF=$TMPCONF bash "$TMPBIN" --status 2>/dev/null)
+LIST=$(sed -n 's/^List file:   //p' <<<"$STATUS")
+INUSE=$(sed -n 's/.*(in use now: \(.*\); the first sync makes.*/\1/p' <<<"$STATUS")
 case "$LIST" in
   ""|"none found") die "No favorites list was found. Install AllScan or StumpyWare first (they make the list)." ;;
 esac
-[ -f "$LIST" ] && note "Favorites list: $LIST ($(grep -c '^[[:space:]]*cmd' "$LIST") favorites)" || note "Favorites list: $LIST (not there yet; it will be made)"
+if [ -n "$INUSE" ]; then
+  note "Favorites list in use now: $INUSE ($(grep -c '^[[:space:]]*cmd' "$INUSE") favorites)"
+  note "That is AllScan's sample file, which AllScan's updates replace. The synced list goes in"
+  note "$LIST instead (AllScan reads it first; StumpyWare is pointed at it too). The sample file is left as it is."
+elif [ -f "$LIST" ]; then note "Favorites list: $LIST ($(grep -c '^[[:space:]]*cmd' "$LIST") favorites)"
+else note "Favorites list: $LIST (not there yet; it will be made)"; fi
 
 # the main node
 if [ -z "$MASTER" ] && [ -f "$CONF" ]; then MASTER=$(sed -n 's/^MASTER_NODE=\([0-9]*\)$/\1/p' "$CONF" | head -1); fi
@@ -281,7 +288,10 @@ say ""
 say "Installing:"
 # a safety copy of the list as it is now, before anything else
 mkdir -p "$BK/install-$STAMP"
-[ -f "$LIST" ] && cp -p "$LIST" "$BK/install-$STAMP/" && note "your list as it is now: $BK/install-$STAMP/$(basename "$LIST")"
+for f in "$LIST" "$INUSE"; do
+  [ -n "$f" ] && [ -f "$f" ] && cp -p "$f" "$BK/install-$STAMP/" && note "your list as it is now: $BK/install-$STAMP/$(basename "$f")"
+done
+[ -f /var/lib/connect-lookup/panel/favorites-file.txt ] && cp -p /var/lib/connect-lookup/panel/favorites-file.txt "$BK/install-$STAMP/"
 [ -f /var/lib/connect-lookup/panel/favorites-desc.txt ] && cp -p /var/lib/connect-lookup/panel/favorites-desc.txt "$BK/install-$STAMP/"
 CHANGED=1
 

@@ -75,6 +75,7 @@ echo "4. second sync changes nothing"
 n1=$(ls "$F/var/lib/favorites-sync/backups" | wc -l)
 out=$(frun)
 check "says already matches" 'grep -q "Already matches" <<<"$out"'
+check "only info.json was read (list not downloaded)" 'grep -q "Nothing downloaded" <<<"$out"'
 check "no new backup" '[ "$(ls "$F/var/lib/favorites-sync/backups" | wc -l)" = "$n1" ]'
 
 echo "5. favorite added by hand on the follower is kept"
@@ -115,6 +116,7 @@ cp "$T/m.bak" "$M/var/www/html/allscan/favorites.ini"; mrun >/dev/null
 
 echo "9. half download is refused"
 echo 'label[] = "x"' >> "$M/var/www/html/favorites-sync/favorites.ini"   # file no longer matches its sha256
+sed -i 's/"sha256":"[0-9a-f]*"/"sha256":"0000"/' "$M/var/www/html/favorites-sync/info.json"   # and info.json says it changed
 out=$(frun 2>&1)
 check "refused" 'grep -q "did not download whole" <<<"$out"'
 mrun >/dev/null; rm -f "$M/var/www/html/favorites-sync/info.json"; mrun >/dev/null
@@ -138,6 +140,41 @@ S=$T/swonly; mkdir -p "$S/var/lib/connect-lookup/panel" "$S/etc" "$S/var/www/htm
 printf 'MASTER_NODE=684972\nTHIS_NODE=684974\n' > "$S/etc/favorites-sync.conf"
 FS_ROOT=$S bash "$BIN" >/dev/null
 check "panel list made" 'grep -q 33333 "$S/var/lib/connect-lookup/panel/favorites.ini"'
+
+echo "12b. list in AllScan's sample file (edited by the owner), StumpyWare pointing at it"
+X=$T/sample; mkapp "$X"
+printf '[general]\nlabel[] = "Mine 44444"\ncmd[] = "rpt cmd %%node%% ilink 3 44444"\n' > "$X/var/www/html/allscan/favorites-Sample.ini"
+echo "/var/www/html/allscan/favorites-Sample.ini" > "$X/var/lib/connect-lookup/panel/favorites-file.txt"
+printf 'MASTER_NODE=684972\nTHIS_NODE=684973\n' > "$X/etc/favorites-sync.conf"
+xs=$(cat "$X/var/www/html/allscan/favorites-Sample.ini")
+out=$(FS_ROOT=$X bash "$BIN" --status)
+check "status names favorites.ini and the sample in use" 'grep -q "List file:   $X/var/www/html/allscan/favorites.ini" <<<"$out" && grep -q "in use now: .*favorites-Sample.ini" <<<"$out"'
+out=$(FS_ROOT=$X bash "$BIN" --preview)
+check "preview lists 44444 from the sample" 'grep -q "Mine 44444" <<<"$out"'
+FS_ROOT=$X bash "$BIN" --keep-local >/dev/null
+FS_ROOT=$X bash "$BIN" >/dev/null
+check "favorites.ini made with main list + 44444" 'grep -q 33333 "$X/var/www/html/allscan/favorites.ini" && grep -q 44444 "$X/var/www/html/allscan/favorites.ini"'
+check "sample file not touched" '[ "$(cat "$X/var/www/html/allscan/favorites-Sample.ini")" = "$xs" ]'
+check "StumpyWare pointer moved to favorites.ini" 'grep -qx "/var/www/html/allscan/favorites.ini" "$X/var/lib/connect-lookup/panel/favorites-file.txt"'
+check "second run matches" 'FS_ROOT=$X bash "$BIN" | grep -q "Already matches"'
+U=$T/untouched; mkapp "$U"; rm -f "$U/var/lib/connect-lookup/panel/favorites-file.txt"
+{ printf '[general]\nlabel[] = " === SELECT ==="\ncmd[] = " "\n'; for i in $(seq 1 25); do printf 'label[] = "S %s"\ncmd[] = "rpt cmd %%node%% ilink 3 5%04d"\n' $i $i; done; } > "$U/var/www/html/allscan/favorites-Sample.ini"
+printf 'MASTER_NODE=684972\nTHIS_NODE=684971\n' > "$U/etc/favorites-sync.conf"
+check "untouched sample counts as no list" 'FS_ROOT=$U bash "$BIN" --preview | grep -q "not there yet" && ! FS_ROOT=$U bash "$BIN" --preview | grep -q "S 1"'
+
+echo "12c. main node whose Apache sends http to https (self-signed certificate)"
+if command -v openssl >/dev/null; then
+  openssl req -x509 -newkey rsa:2048 -nodes -keyout "$T/k.pem" -out "$T/c.pem" -days 1 -subj "/CN=vm1585.example" >/dev/null 2>&1
+  HP=$((PORT + 1)); SP=$((PORT + 2))
+  python3 -I tests/https-redirect-server.py "$M/var/www/html" $HP $SP "$T/c.pem" "$T/k.pem" & SRV2=$!
+  sleep 1
+  H=$T/httpsfollower; mkapp "$H"
+  printf '[general]\nlabel[] = "x 11111"\ncmd[] = "rpt cmd %%node%% ilink 3 11111"\n' > "$H/var/www/html/allscan/favorites.ini"
+  printf 'MASTER_NODE=684972\nTHIS_NODE=684971\n' > "$H/etc/favorites-sync.conf"
+  out=$(FS_TEST_PEERS="127.0.0.1:$HP" FS_ROOT=$H bash "$BIN" 2>&1)
+  check "followed the redirect and copied the list" 'grep -q "Copied main node" <<<"$out" && grep -q 33333 "$H/var/www/html/allscan/favorites.ini"'
+  kill $SRV2 2>/dev/null
+else echo "  (skipped: no openssl)"; fi
 
 echo "13. status works"
 check "status" 'frun --status | grep -q "Main node:   684972"'
