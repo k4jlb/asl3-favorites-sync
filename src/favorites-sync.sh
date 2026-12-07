@@ -599,7 +599,14 @@ case "$MODE" in
     e=$(sed -n 's/^OnUnitActiveSec=\(.\+\)$/\1/p' "$R/etc/systemd/system/favorites-sync.timer.d/every.conf" 2>/dev/null | tail -1)
     case "${e:-1h}" in 1h) w="once an hour" ;; 1d|24h) w="once a day" ;; *) w="every $e" ;; esac
     echo "Checks:      $w by itself, and 2 minutes after start-up (sudo favorites-sync --now any time)"
-    command -v systemctl >/dev/null && [ -z "$R" ] && echo "Next run:    $(systemctl list-timers favorites-sync.timer --no-legend 2>/dev/null | awk '{print $1, $2, $3}')" ;;
+    if command -v systemctl >/dev/null && [ -z "$R" ]; then
+      nx=$(systemctl list-timers favorites-sync.timer --no-legend 2>/dev/null | awk '$1 != "-" && $1 != "n/a" {print $1, $2, $3}')
+      if [ -n "$nx" ]; then echo "Next run:    $nx"
+      else
+        case "${e:-1h}" in 1h) fx=hourly ;; 1d|24h) fx=daily ;; *) fx=$e ;; esac
+        echo "Next run:    NOT SET. Fix it with:  sudo favorites-sync --every $fx"
+      fi
+    fi ;;
   set-master) need_root
     [[ $ARG =~ ^[0-9]{3,7}$ ]] || { echo "Type the main node number after --set-master, for example: sudo favorites-sync --set-master 684972"; exit 1; }
     if grep -q '^MASTER_NODE=' "$CONF" 2>/dev/null; then sed -i "s/^MASTER_NODE=.*/MASTER_NODE=$ARG/" "$CONF"; else echo "MASTER_NODE=$ARG" >> "$CONF"; fi
@@ -614,7 +621,8 @@ case "$MODE" in
     [[ $ARG =~ ^[0-9]{1,4}(min|h|d)$ ]] || { echo "Type how often after --every:  hourly  or  daily  (for example: sudo favorites-sync --every daily)"; exit 1; }
     d=$R/etc/systemd/system/favorites-sync.timer.d
     mkdir -p "$d"
-    printf '# favorites-sync-installer-v1\n# how often ASL3 Favorites Sync runs by itself (sudo favorites-sync --every ...)\n[Timer]\nOnUnitActiveSec=\nOnUnitActiveSec=%s\n' "$ARG" > "$d/every.conf"
+    # the empty OnUnitActiveSec= wipes ALL timer times, so the 2-minute ones are listed again
+    printf '# favorites-sync-installer-v1\n# how often ASL3 Favorites Sync runs by itself (sudo favorites-sync --every ...)\n# the empty line wipes the timer times, so all of them are listed again\n[Timer]\nOnUnitActiveSec=\nOnBootSec=2min\nOnActiveSec=2min\nOnUnitActiveSec=%s\n' "$ARG" > "$d/every.conf"
     [ -z "$R" ] && systemctl daemon-reload && systemctl restart favorites-sync.timer
     case "$ARG" in 1h) w="once an hour" ;; 1d) w="once a day (every 24 hours)" ;; *) w="every $ARG" ;; esac
     echo "Favorites Sync now checks by itself $w, and 2 minutes after the node starts." ;;

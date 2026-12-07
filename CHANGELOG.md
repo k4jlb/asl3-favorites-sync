@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.3 (2026-12-07)
+
+- Fix: with "every 24 hours" chosen, the check had no next time ("Next run: - - -")
+  after install, and lost it again after every restart of the node. The 24-hour
+  setting file started with an empty line that wipes all of the timer's times,
+  including the "2 minutes after start-up" ones, so the timer had nothing to count
+  from. The setting file now lists those times again. (Every hour was not affected.)
+- `--status` now says "NOT SET" with the command to fix it if the next run is missing,
+  instead of "- - -".
+- The installer warns if the next check did not get a time.
+- Updating: run the install line again (or `sudo favorites-sync --every daily`).
+
 ## 0.2.2 (2026-12-06)
 
 - Fix: the hourly / daily check did not start until the node was restarted.

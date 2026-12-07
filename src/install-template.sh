@@ -426,7 +426,10 @@ fi
 emit_unit > "$UNIT"; emit_timer > "$TIMER"; chmod 644 "$UNIT" "$TIMER"
 if [ "$EVERY" = daily ]; then
   install -d -m 755 "$TIMERD"
-  printf '# favorites-sync-installer-v1\n# how often ASL3 Favorites Sync runs by itself (sudo favorites-sync --every ...)\n[Timer]\nOnUnitActiveSec=\nOnUnitActiveSec=1d\n' > "$TIMERD/every.conf"
+  # An empty OnUnitActiveSec= wipes ALL of the timer's times (also the 2-minute
+  # ones), so they are written again here. Without them the daily check had
+  # nothing to start from and never ran (0.2.0 - 0.2.2).
+  printf '# favorites-sync-installer-v1\n# how often ASL3 Favorites Sync runs by itself (sudo favorites-sync --every ...)\n# the empty line wipes the timer times, so all of them are listed again\n[Timer]\nOnUnitActiveSec=\nOnBootSec=2min\nOnActiveSec=2min\nOnUnitActiveSec=1d\n' > "$TIMERD/every.conf"
 else
   [ -f "$TIMERD/every.conf" ] && ours "$TIMERD/every.conf" && rm -f -- "$TIMERD/every.conf"
 fi
@@ -442,6 +445,9 @@ say "First sync:"
 "$BIN" --now | sed 's/^/  - /'
 systemctl enable --now favorites-sync.timer >/dev/null 2>&1 && systemctl restart favorites-sync.timer >/dev/null 2>&1
 note "the check $([ "$EVERY" = daily ] && echo 'every 24 hours' || echo 'every hour') is on (and 2 minutes after the node starts)"
+if ! systemctl list-timers favorites-sync.timer --no-legend 2>/dev/null | awk '$1 != "-" && $1 != "n/a"' | grep -q .; then
+  warn "the next check did not get a time. Run:  sudo systemctl start favorites-sync.service"
+fi
 
 say ""
 say "Done. ASL3 Favorites Sync $VERSION is installed on node $NODE."

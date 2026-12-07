@@ -192,4 +192,19 @@ echo "19. status works"
 check "main status lists the other nodes" 'mrun --status | grep -q "Other nodes: .*684973"'
 check "node status" 'arun --status | grep -q "Waiting:     0"'
 
+echo "20. how-often setting keeps the 2-minute start (else the daily check never runs)"
+arun --every daily >/dev/null
+EV=$A/etc/systemd/system/favorites-sync.timer.d/every.conf
+dropin_ok() {   # after the wiping empty line, the 2-minute times must be listed again
+  awk '/^OnUnitActiveSec=$/ {w=1} w && /^OnBootSec=2min$/ {b=1} w && /^OnActiveSec=2min$/ {a=1} END {exit !(w && a && b)}' "$1"
+}
+check "--every daily: OnBootSec and OnActiveSec kept" 'dropin_ok "$EV" && grep -qx "OnUnitActiveSec=1d" "$EV"'
+check "--every daily: status says once a day" 'arun --status | grep -q "once a day"'
+arun --every hourly >/dev/null
+check "--every hourly: OnBootSec and OnActiveSec kept" 'dropin_ok "$EV" && grep -qx "OnUnitActiveSec=1h" "$EV"'
+I=$T/inst-every.conf
+sed -n "s/^  printf '\\(# favorites-sync-installer-v1.*OnUnitActiveSec=1d\\\\n\\)' > \"\$TIMERD\/every.conf\"$/\\1/p" install-favorites-sync.sh | head -1 > "$T/fmt"
+printf "$(cat "$T/fmt")" > "$I"
+check "installer daily setting: OnBootSec and OnActiveSec kept" 'dropin_ok "$I" && grep -qx "OnUnitActiveSec=1d" "$I"'
+
 [ $fail = 0 ] && echo "ALL PASSED" || { echo "SOME FAILED"; exit 1; }

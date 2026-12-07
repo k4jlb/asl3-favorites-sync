@@ -28,7 +28,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac
 
-VERSION="0.2.2"
+VERSION="0.2.3"
 MARK="favorites-sync-installer-v1"
 DEFAULT_MASTER=684972
 BIN=/usr/local/sbin/favorites-sync
@@ -109,7 +109,7 @@ emit_bin() { cat <<'FS_EOF_BIN'
 #!/bin/bash
 # favorites-sync-installer-v1
 # ======================================================================
-#  ASL3 Favorites Sync - the part that runs on the node (version 0.2.2)
+#  ASL3 Favorites Sync - the part that runs on the node (version 0.2.3)
 #
 #  Keeps the favorites list the same on all your nodes, both ways.
 #  The main node (a setting) starts the list: a new node first takes the
@@ -129,7 +129,7 @@ emit_bin() { cat <<'FS_EOF_BIN'
 #
 #  ASL3 Favorites Sync - Copyright (C) 2026 K4JLB - GPL-3.0-or-later
 # ======================================================================
-VERSION="0.2.2"
+VERSION="0.2.3"
 R=${FS_ROOT:-}                       # tests run the whole thing inside a folder
 CONF=${FS_CONF:-$R/etc/favorites-sync.conf}
 EXTRAS=$R/etc/favorites-sync/extras.ini
@@ -707,7 +707,14 @@ case "$MODE" in
     e=$(sed -n 's/^OnUnitActiveSec=\(.\+\)$/\1/p' "$R/etc/systemd/system/favorites-sync.timer.d/every.conf" 2>/dev/null | tail -1)
     case "${e:-1h}" in 1h) w="once an hour" ;; 1d|24h) w="once a day" ;; *) w="every $e" ;; esac
     echo "Checks:      $w by itself, and 2 minutes after start-up (sudo favorites-sync --now any time)"
-    command -v systemctl >/dev/null && [ -z "$R" ] && echo "Next run:    $(systemctl list-timers favorites-sync.timer --no-legend 2>/dev/null | awk '{print $1, $2, $3}')" ;;
+    if command -v systemctl >/dev/null && [ -z "$R" ]; then
+      nx=$(systemctl list-timers favorites-sync.timer --no-legend 2>/dev/null | awk '$1 != "-" && $1 != "n/a" {print $1, $2, $3}')
+      if [ -n "$nx" ]; then echo "Next run:    $nx"
+      else
+        case "${e:-1h}" in 1h) fx=hourly ;; 1d|24h) fx=daily ;; *) fx=$e ;; esac
+        echo "Next run:    NOT SET. Fix it with:  sudo favorites-sync --every $fx"
+      fi
+    fi ;;
   set-master) need_root
     [[ $ARG =~ ^[0-9]{3,7}$ ]] || { echo "Type the main node number after --set-master, for example: sudo favorites-sync --set-master 684972"; exit 1; }
     if grep -q '^MASTER_NODE=' "$CONF" 2>/dev/null; then sed -i "s/^MASTER_NODE=.*/MASTER_NODE=$ARG/" "$CONF"; else echo "MASTER_NODE=$ARG" >> "$CONF"; fi
@@ -722,7 +729,8 @@ case "$MODE" in
     [[ $ARG =~ ^[0-9]{1,4}(min|h|d)$ ]] || { echo "Type how often after --every:  hourly  or  daily  (for example: sudo favorites-sync --every daily)"; exit 1; }
     d=$R/etc/systemd/system/favorites-sync.timer.d
     mkdir -p "$d"
-    printf '# favorites-sync-installer-v1\n# how often ASL3 Favorites Sync runs by itself (sudo favorites-sync --every ...)\n[Timer]\nOnUnitActiveSec=\nOnUnitActiveSec=%s\n' "$ARG" > "$d/every.conf"
+    # the empty OnUnitActiveSec= wipes ALL timer times, so the 2-minute ones are listed again
+    printf '# favorites-sync-installer-v1\n# how often ASL3 Favorites Sync runs by itself (sudo favorites-sync --every ...)\n# the empty line wipes the timer times, so all of them are listed again\n[Timer]\nOnUnitActiveSec=\nOnBootSec=2min\nOnActiveSec=2min\nOnUnitActiveSec=%s\n' "$ARG" > "$d/every.conf"
     [ -z "$R" ] && systemctl daemon-reload && systemctl restart favorites-sync.timer
     case "$ARG" in 1h) w="once an hour" ;; 1d) w="once a day (every 24 hours)" ;; *) w="every $ARG" ;; esac
     echo "Favorites Sync now checks by itself $w, and 2 minutes after the node starts." ;;
@@ -925,7 +933,7 @@ else
 fi
 
 # the favorites list AllScan / StumpyWare use (the same search the sync program does)
-TMPBIN=$(mktemp); emit_bin | sed "s/0.2.2/$VERSION/" > "$TMPBIN"
+TMPBIN=$(mktemp); emit_bin | sed "s/0.2.3/$VERSION/" > "$TMPBIN"
 TMPCONF=$(mktemp)
 trap 'rm -f -- "$TMPBIN" "$TMPCONF"' EXIT
 STATUS=$(FS_CONF=$TMPCONF bash "$TMPBIN" --status 2>/dev/null)
@@ -1096,7 +1104,10 @@ fi
 emit_unit > "$UNIT"; emit_timer > "$TIMER"; chmod 644 "$UNIT" "$TIMER"
 if [ "$EVERY" = daily ]; then
   install -d -m 755 "$TIMERD"
-  printf '# favorites-sync-installer-v1\n# how often ASL3 Favorites Sync runs by itself (sudo favorites-sync --every ...)\n[Timer]\nOnUnitActiveSec=\nOnUnitActiveSec=1d\n' > "$TIMERD/every.conf"
+  # An empty OnUnitActiveSec= wipes ALL of the timer's times (also the 2-minute
+  # ones), so they are written again here. Without them the daily check had
+  # nothing to start from and never ran (0.2.0 - 0.2.2).
+  printf '# favorites-sync-installer-v1\n# how often ASL3 Favorites Sync runs by itself (sudo favorites-sync --every ...)\n# the empty line wipes the timer times, so all of them are listed again\n[Timer]\nOnUnitActiveSec=\nOnBootSec=2min\nOnActiveSec=2min\nOnUnitActiveSec=1d\n' > "$TIMERD/every.conf"
 else
   [ -f "$TIMERD/every.conf" ] && ours "$TIMERD/every.conf" && rm -f -- "$TIMERD/every.conf"
 fi
@@ -1112,6 +1123,9 @@ say "First sync:"
 "$BIN" --now | sed 's/^/  - /'
 systemctl enable --now favorites-sync.timer >/dev/null 2>&1 && systemctl restart favorites-sync.timer >/dev/null 2>&1
 note "the check $([ "$EVERY" = daily ] && echo 'every 24 hours' || echo 'every hour') is on (and 2 minutes after the node starts)"
+if ! systemctl list-timers favorites-sync.timer --no-legend 2>/dev/null | awk '$1 != "-" && $1 != "n/a"' | grep -q .; then
+  warn "the next check did not get a time. Run:  sudo systemctl start favorites-sync.service"
+fi
 
 say ""
 say "Done. ASL3 Favorites Sync $VERSION is installed on node $NODE."
