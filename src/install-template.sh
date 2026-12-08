@@ -290,7 +290,7 @@ if [ -z "$MASTER" ]; then
 fi
 [[ $MASTER =~ ^[0-9]{3,7}$ ]] || die "That main node number does not look right: $MASTER"
 printf 'MASTER_NODE=%s\nTHIS_NODE=%s\n' "$MASTER" "$NODE" > "$TMPCONF"
-[ -f "$CONF" ] && grep -E '^MASTER_HOST=' "$CONF" >> "$TMPCONF"
+[ -f "$CONF" ] && grep -E '^(MASTER_HOST|UPDATE_CHECK)=' "$CONF" >> "$TMPCONF"
 note "Main node: $MASTER$([ "$MASTER" = "$NODE" ] && echo ' (this node)')"
 
 # how often

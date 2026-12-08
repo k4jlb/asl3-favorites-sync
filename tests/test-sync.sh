@@ -207,4 +207,28 @@ sed -n "s/^  printf '\\(# favorites-sync-installer-v1.*OnUnitActiveSec=1d\\\\n\\
 printf "$(cat "$T/fmt")" > "$I"
 check "installer daily setting: OnBootSec and OnActiveSec kept" 'dropin_ok "$I" && grep -qx "OnUnitActiveSec=1d" "$I"'
 
+echo "21. newer version notice (read once a day from a fake GitHub; tests never go online)"
+VB=$T/favorites-sync-ver; sed 's/@VERSION@/0.2.3/' src/favorites-sync.sh > "$VB"
+echo 0.2.4 > "$T/GHVERSION"
+vrun() { FS_VER_URL="file://$T/GHVERSION" FS_TEST_PEERS="127.0.0.1:$PORT" FS_ROOT=$B bash "$VB" "$@"; }
+out=$(vrun --now 2>&1)
+check "sync saves the newest version" '[ "$(cat "$B/var/lib/favorites-sync/latest-version")" = 0.2.4 ]'
+check "sync says newer version" 'grep -q "NEWER VERSION: ASL3 Favorites Sync 0.2.4 is on GitHub (this node has 0.2.3)" <<<"$out" && grep -q "#update" <<<"$out"'
+check "status shows it right under the version line" 'vrun --status | sed -n 2p | grep -q "NEWER VERSION"'
+check "written to the log once" '[ "$(grep -c "Newer version available" "$B/var/log/favorites-sync.log")" = 1 ]'
+echo 0.2.5 > "$T/GHVERSION"; vrun --now >/dev/null 2>&1
+check "not asked again the same day" '[ "$(cat "$B/var/lib/favorites-sync/latest-version")" = 0.2.4 ]'
+touch -d "-2 days" "$B/var/lib/favorites-sync/latest-version.checked"; echo "<html>9.9" > "$T/GHVERSION"; vrun --now >/dev/null 2>&1
+check "odd answer ignored, old one kept" '[ "$(cat "$B/var/lib/favorites-sync/latest-version")" = 0.2.4 ]'
+touch -d "-2 days" "$B/var/lib/favorites-sync/latest-version.checked"; rm -f "$T/GHVERSION"; vrun --now >/dev/null 2>&1
+check "GitHub not reachable: old answer kept, sync still fine" '[ "$(cat "$B/var/lib/favorites-sync/latest-version")" = 0.2.4 ]'
+check "timer run prints nothing about it" '[ -z "$(vrun --timer 2>&1)" ]'
+echo 0.2.3 > "$B/var/lib/favorites-sync/latest-version"
+check "same version: no notice" '! vrun --status | grep -q NEWER'
+echo 0.2.9 > "$B/var/lib/favorites-sync/latest-version"; echo "UPDATE_CHECK=off" >> "$B/etc/favorites-sync.conf"; vrun --now >/dev/null 2>&1
+check "UPDATE_CHECK=off: notice removed" '! vrun --status | grep -q NEWER && [ ! -e "$B/var/lib/favorites-sync/latest-version" ]'
+sed -i '/^UPDATE_CHECK=/d' "$B/etc/favorites-sync.conf"
+brun --now >/dev/null 2>&1
+check "tests without FS_VER_URL never go online" '[ ! -e "$B/var/lib/favorites-sync/latest-version" ] && [ ! -e "$B/var/lib/favorites-sync/latest-version.checked" ]'
+
 [ $fail = 0 ] && echo "ALL PASSED" || { echo "SOME FAILED"; exit 1; }

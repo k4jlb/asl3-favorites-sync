@@ -101,10 +101,10 @@ What it does, in order:
 4. Asks *Install on node ...?* Type **y**. The installer asks once more (the same
    question about how often, then *Install now?*). Type **y**.
 
-Fingerprint (sha256) of `install-favorites-sync.sh` 0.2.3:
+Fingerprint (sha256) of `install-favorites-sync.sh` 0.2.4:
 
 ```
-4aa0336ef3506d964b06fd4ed902ad9ff6deee199d3e4d5fabadd624bf965642
+5fdb90afee4ab94ac3043471ed63edc0ec103956fa0329849956f683bfeb9234
 ```
 
 Then reload the AllScan or StumpyWare page to see the list.
@@ -138,7 +138,8 @@ sudo favorites-sync --now
 sudo favorites-sync --status
 ```
 
-On the main node it also lists the other nodes it can see. On the other nodes it shows how
+If a newer version is on GitHub, a red **NEWER VERSION** line shows right under the first
+line (see [Update](#update)). On the main node it also lists the other nodes it can see. On the other nodes it shows how
 many changes made there are still waiting for the main node.
 
 See what a sync would do, without changing anything:
@@ -183,6 +184,14 @@ See [ROLLBACK.md](ROLLBACK.md).
 
 ## Update
 
+**How you know there is one:** Favorites Sync has no page of its own, so the notice shows in
+the terminal. When a newer version is on GitHub, a red **NEWER VERSION** line shows right
+under the version number in `sudo favorites-sync --status`, and at the end of
+`sudo favorites-sync --now`. It is also written once in `/var/log/favorites-sync.log`. The
+node reads the newest version number from GitHub at most once a day, during a sync (one
+short line; nothing about your node is sent, nothing is downloaded or installed by itself).
+To turn that off, add the line `UPDATE_CHECK=off` to `/etc/favorites-sync.conf`.
+
 Run the quick install line again, **main node first**. Your settings, extras and backups
 are kept. It asks the how-often question again (Enter keeps every hour).
 
@@ -223,7 +232,7 @@ shared folder, and its settings file. What it keeps: your favorites list, the ba
 | `/etc/systemd/system/favorites-sync.timer` and `.service` | the hourly (or daily) check, and 2 minutes after start-up |
 | `/etc/favorites-sync.conf` | this node's number and the main node's number |
 | `/etc/favorites-sync/extras.ini` | favorites for this node only |
-| `/var/lib/favorites-sync/` | backups (newest 30) and what it needs to remember |
+| `/var/lib/favorites-sync/` | backups (newest 30) and what it needs to remember (also the newest version number on GitHub) |
 | `/var/backups/favorites-sync/` | the list as it was at each install |
 | `/var/www/html/favorites-sync/` | this node's shared list and changes (Tailscale only) |
 | `/etc/apache2/conf-available/favorites-sync.conf` | lets only Tailscale and the node itself read that folder |
