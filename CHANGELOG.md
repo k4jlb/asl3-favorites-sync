@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.4 (2026-12-08)
+
+- **Newer version notice.** When a newer Favorites Sync is on GitHub, a red **NEWER VERSION**
+  line shows right under the version number in `sudo favorites-sync --status`, and at the end
+  of `sudo favorites-sync --now`, with the link to the update steps. It is written once in the
+  log too. (Favorites Sync has no web page, so the notice is in the terminal.)
+- How it checks: during a sync, at most once a day, it reads the `VERSION` file on GitHub (one
+  short line, 10 seconds at most). Nothing is downloaded or installed, nothing about your node
+  is sent, and if GitHub cannot be reached it says nothing. Works with or without StumpyWare.
+- `UPDATE_CHECK=off` in `/etc/favorites-sync.conf` turns it off (the installer keeps that line).
+
 ## 0.2.3 (2026-12-07)
 
 - Fix: with "every 24 hours" chosen, the check had no next time ("Next run: - - -")

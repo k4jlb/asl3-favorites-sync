@@ -28,7 +28,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac
 
-VERSION="0.2.3"
+VERSION="0.2.4"
 MARK="favorites-sync-installer-v1"
 DEFAULT_MASTER=684972
 BIN=/usr/local/sbin/favorites-sync
@@ -109,7 +109,7 @@ emit_bin() { cat <<'FS_EOF_BIN'
 #!/bin/bash
 # favorites-sync-installer-v1
 # ======================================================================
-#  ASL3 Favorites Sync - the part that runs on the node (version 0.2.3)
+#  ASL3 Favorites Sync - the part that runs on the node (version 0.2.4)
 #
 #  Keeps the favorites list the same on all your nodes, both ways.
 #  The main node (a setting) starts the list: a new node first takes the
@@ -129,7 +129,7 @@ emit_bin() { cat <<'FS_EOF_BIN'
 #
 #  ASL3 Favorites Sync - Copyright (C) 2026 K4JLB - GPL-3.0-or-later
 # ======================================================================
-VERSION="0.2.3"
+VERSION="0.2.4"
 R=${FS_ROOT:-}                       # tests run the whole thing inside a folder
 CONF=${FS_CONF:-$R/etc/favorites-sync.conf}
 EXTRAS=$R/etc/favorites-sync/extras.ini
@@ -140,6 +140,9 @@ LOG=$R/var/log/favorites-sync.log
 SWP=$R/var/lib/connect-lookup/panel  # StumpyWare's built-in panel folder
 EXSEC=favorites-sync-extras          # the section this tool adds for a node's own extras
 KEEPBK=30
+VER_URL=${FS_VER_URL:-https://raw.githubusercontent.com/k4jlb/asl3-favorites-sync/main/VERSION}
+VER_FILE=$DATA/latest-version       # newest published version, read from GitHub at most once a day
+UPDATE_URL="https://github.com/k4jlb/asl3-favorites-sync#update"
 
 MODE=sync
 ARG=""
@@ -158,7 +161,7 @@ for a in "$@"; do
   esac
 done
 
-MASTER_NODE="" THIS_NODE="" MASTER_HOST=""
+MASTER_NODE="" THIS_NODE="" MASTER_HOST="" UPDATE_CHECK=""
 # the settings file holds only NAME=value lines; read them without running it
 if [ -f "$CONF" ]; then
   while IFS='=' read -r k v; do
@@ -167,6 +170,7 @@ if [ -f "$CONF" ]; then
       MASTER_NODE) [[ $v =~ ^[0-9]{3,7}$ ]] && MASTER_NODE=$v ;;
       THIS_NODE) [[ $v =~ ^[0-9]{3,7}$ ]] && THIS_NODE=$v ;;
       MASTER_HOST) [[ $v =~ ^[A-Za-z0-9.:_-]*$ ]] && MASTER_HOST=$v ;;
+      UPDATE_CHECK) [[ $v =~ ^[A-Za-z]*$ ]] && UPDATE_CHECK=$v ;;
     esac
   done < "$CONF"
 fi
@@ -178,6 +182,40 @@ log() {
   if [ -f "$LOG" ] && [ "$(wc -l < "$LOG")" -gt 1000 ]; then tail -n 500 "$LOG" > "$LOG.tmp" && mv -f "$LOG.tmp" "$LOG"; fi
   say "$*"
 }
+# ----------------------------------------------------------------------
+#  Newer version on GitHub? Reads one short line (the VERSION file) at most
+#  once a day, during a sync. Nothing is downloaded or installed and nothing
+#  about this node is sent. Silent when GitHub cannot be reached.
+#  UPDATE_CHECK=off in the settings file turns it off.
+# ----------------------------------------------------------------------
+ver_ok() { [[ $1 =~ ^[0-9]+(\.[0-9]+){1,3}$ ]]; }
+ver_gt() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]; }
+check_version() {
+  case "${UPDATE_CHECK,,}" in off|no|0) rm -f -- "$VER_FILE" "$VER_FILE.checked"; return 0 ;; esac
+  [ -n "$R" ] && [ -z "${FS_VER_URL:-}" ] && return 0     # tests never go online
+  mkdir -p "$DATA" 2>/dev/null || return 0
+  [ -n "$(find "$VER_FILE.checked" -mmin -1380 2>/dev/null)" ] && return 0   # asked in the last 23 hours
+  : > "$VER_FILE.checked" 2>/dev/null
+  local v old
+  v=$(curl -fsSL --max-redirs 3 --max-time 10 --connect-timeout 5 --max-filesize 1000 -A asl3-favorites-sync "$VER_URL" 2>/dev/null \
+      | head -c 64 | head -n 1 | tr -d '\r[:space:]')
+  ver_ok "$v" || return 0
+  old=$(cat "$VER_FILE" 2>/dev/null)
+  printf '%s\n' "$v" > "$VER_FILE.tmp" && mv -f "$VER_FILE.tmp" "$VER_FILE"
+  if ver_gt "$v" "$VERSION" && [ "$v" != "$old" ]; then
+    ( QUIET=1; log "Newer version available: ASL3 Favorites Sync $v is on GitHub (this node has $VERSION). How to update: $UPDATE_URL" )
+  fi
+}
+# prints the red "newer version" lines when GitHub has a higher number (nothing otherwise)
+newer_notice() {
+  local v r="" e=""
+  v=$(head -c 64 "$VER_FILE" 2>/dev/null | head -n 1 | tr -d '\r[:space:]')
+  ver_ok "$v" && ver_gt "$v" "$VERSION" || return 0
+  if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ]; then r=$'\e[1;31m'; e=$'\e[0m'; fi
+  printf '%sNEWER VERSION: ASL3 Favorites Sync %s is on GitHub (this node has %s).%s\n' "$r" "$v" "$VERSION" "$e"
+  printf '  How to update (run the install line again): %s\n' "$UPDATE_URL"
+}
+
 result() { mkdir -p "$DATA"; printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" > "$DATA/last-result"; log "$*"; }
 
 # ----------------------------------------------------------------------
@@ -663,7 +701,10 @@ case "$MODE" in
   sync) need_root
         mkdir -p "$DATA"
         exec 9>"$DATA/.lock"; flock -n 9 || { say "Another sync is running."; exit 0; }
-        do_sync 0 ;;
+        do_sync 0; rc=$?
+        check_version
+        [ "$QUIET" = 1 ] || newer_notice
+        exit $rc ;;
   preview) need_root; do_sync 1 ;;
   find-master) need_root
         if is_main; then echo "This is the main node ($THIS_NODE)."; exit 0; fi
@@ -687,6 +728,7 @@ case "$MODE" in
     echo "Kept $n favorite(s) as this node's own extras (in $EXTRAS)." ;;
   status)
     echo "ASL3 Favorites Sync $VERSION"
+    newer_notice
     echo "This node:   ${THIS_NODE:-not set}"
     echo "Main node:   ${MASTER_NODE:-not set}$(is_main && echo ' (this one)')"
     [ -n "$MASTER_HOST" ] && echo "Main node address (typed): $MASTER_HOST"
@@ -933,7 +975,7 @@ else
 fi
 
 # the favorites list AllScan / StumpyWare use (the same search the sync program does)
-TMPBIN=$(mktemp); emit_bin | sed "s/0.2.3/$VERSION/" > "$TMPBIN"
+TMPBIN=$(mktemp); emit_bin | sed "s/0.2.4/$VERSION/" > "$TMPBIN"
 TMPCONF=$(mktemp)
 trap 'rm -f -- "$TMPBIN" "$TMPCONF"' EXIT
 STATUS=$(FS_CONF=$TMPCONF bash "$TMPBIN" --status 2>/dev/null)
@@ -968,7 +1010,7 @@ if [ -z "$MASTER" ]; then
 fi
 [[ $MASTER =~ ^[0-9]{3,7}$ ]] || die "That main node number does not look right: $MASTER"
 printf 'MASTER_NODE=%s\nTHIS_NODE=%s\n' "$MASTER" "$NODE" > "$TMPCONF"
-[ -f "$CONF" ] && grep -E '^MASTER_HOST=' "$CONF" >> "$TMPCONF"
+[ -f "$CONF" ] && grep -E '^(MASTER_HOST|UPDATE_CHECK)=' "$CONF" >> "$TMPCONF"
 note "Main node: $MASTER$([ "$MASTER" = "$NODE" ] && echo ' (this node)')"
 
 # how often
