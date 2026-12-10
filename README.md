@@ -281,6 +281,10 @@ cannot be collected.
 
 GPL v3. See [LICENSE](LICENSE).
 
+## Contact
+
+K4JLB: [k4jlb@outlook.com](mailto:k4jlb@outlook.com)
+
 ## More ham radio tools by K4JLB
 
 - [StumpyWare (Connect Lookup)](https://github.com/k4jlb/stumpyware): a live web page that shows who is connected to your AllStarLink node, now and in the last 24 hours.
