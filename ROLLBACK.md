@@ -31,17 +31,18 @@ Reload the AllScan or StumpyWare page.
 When you start again, the list you put back **counts as your change and is shared with
 all your nodes** (on the main node or any other node).
 
-**DO NOT RUN NOW** (only when you are happy with the list you put back):
-
-```
-sudo favorites-sync --resume
-```
+> [!CAUTION]
+> **🛑 DO NOT RUN NOW.** Only when you are happy with the list you put back.
+>
+> ```
+> sudo favorites-sync --resume
+> ```
 
 ## Undo the whole install
 
-**DO NOT RUN NOW** (removes Favorites Sync and puts back this node's list as it was before
-the first install; the list as it is now is saved first):
-
-```
-sudo bash /tmp/install-favorites-sync.sh --uninstall --put-back
-```
+> [!CAUTION]
+> **🛑 DO NOT RUN NOW.** Removes Favorites Sync and puts back this node's list as it was before the first install; the list as it is now is saved first.
+>
+> ```
+> sudo bash /tmp/install-favorites-sync.sh --uninstall --put-back
+> ```

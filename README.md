@@ -200,35 +200,40 @@ are kept. It asks the how-often question again (Enter keeps every hour).
 Removing it from one node does not touch your other nodes. If you remove it from the
 **main node**, the other nodes stop getting changes (they keep their lists).
 
-**DO NOT RUN NOW** (removes Favorites Sync; this node's favorites list stays as it is now):
+> [!CAUTION]
+> **🛑 DO NOT RUN NOW.** Removes Favorites Sync; this node's favorites list stays as it is now.
+>
+> ```
+> sudo bash /tmp/install-favorites-sync.sh --uninstall
+> ```
 
-```
-sudo bash /tmp/install-favorites-sync.sh --uninstall
-```
-
-**DO NOT RUN NOW** (removes Favorites Sync AND puts back this node's favorites list as it
-was before you first installed it; the list as it is now is saved first):
-
-```
-sudo bash /tmp/install-favorites-sync.sh --uninstall --put-back
-```
+> [!CAUTION]
+> **🛑 DO NOT RUN NOW.** Removes Favorites Sync AND puts back this node's favorites list as it was before you first installed it; the list as it is now is saved first.
+>
+> ```
+> sudo bash /tmp/install-favorites-sync.sh --uninstall --put-back
+> ```
 
 (If `/tmp` was emptied by a reboot, download the installer again first:)
 
-```
-cd /tmp && curl -fLO https://raw.githubusercontent.com/k4jlb/asl3-favorites-sync/main/install-favorites-sync.sh
-```
+> [!TIP]
+> **Copy this one line.**
+>
+> ```
+> cd /tmp && curl -fLO https://raw.githubusercontent.com/k4jlb/asl3-favorites-sync/main/install-favorites-sync.sh
+> ```
 
 What remove takes away: the sync program, its timer, its web server setting and its
 shared folder, and its settings file. What it keeps: your favorites list, the backups
 (`/var/lib/favorites-sync/backups`, `/var/backups/favorites-sync`) and the extras
 (`/etc/favorites-sync`).
 
-**DO NOT RUN NOW** (removes Favorites Sync and also deletes those backups and extras):
-
-```
-sudo bash /tmp/install-favorites-sync.sh --uninstall --delete-data
-```
+> [!CAUTION]
+> **🛑 DO NOT RUN NOW.** Removes Favorites Sync and also deletes those backups and extras.
+>
+> ```
+> sudo bash /tmp/install-favorites-sync.sh --uninstall --delete-data
+> ```
 
 ## What it adds to your node
 
