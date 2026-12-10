@@ -8,15 +8,54 @@ all your nodes. After that, **add, delete or rename a favorite on any node, and 
 nodes get the change**. It works with the favorites list that **AllScan** and
 **StumpyWare** show (on your nodes they share one list), and with Supermon's.
 
-## The order matters: main node FIRST
+## Quick install (one line)
 
-> **1. Install on your MAIN node first.** That is the node you use all the time (for
-> Jerry: 684972). Its favorites list becomes the starting list for all your nodes. It
-> is not replaced.
+Use this same line on every node, **main node first**:
+
+1. **Your MAIN node first** (the node you use all the time). Type its own number for
+   **both** questions. Its favorites list becomes the starting list for all your nodes.
+2. **Then each other node, one at a time.** Type that node's number, then the **main
+   node's** number. Each one first takes the main node's list. From then on, they all
+   stay in step.
+
+Pressing Enter at the main node question uses 684972 (K4JLB's own main node), so other
+hams should always type their own main node's number.
+
+> [!TIP]
+> **Install: copy this one line.** Log in to your node with SSH, paste it, and press Enter.
 >
-> **2. Then install on each other node, one at a time,** and point it at that main node
-> (type the main node's number when asked). Each one first takes the main node's list.
-> From then on, they all stay in step.
+> ```
+> read -rp "This node's number: " N; read -rp "Main node number [684972]: " M; M=${M:-684972}; cd /tmp && curl -fLO https://raw.githubusercontent.com/k4jlb/asl3-favorites-sync/main/install-favorites-sync.sh && sha256sum install-favorites-sync.sh && sudo bash install-favorites-sync.sh $N --master $M --check && read -rp "Install on node $N? [y/N] " a && [[ $a =~ ^[Yy]$ ]] && sudo bash install-favorites-sync.sh $N --master $M
+> ```
+
+What it does, in order:
+
+1. Asks for **this node's number**, then the **main node's number**.
+2. Downloads the installer into `/tmp` and prints its fingerprint. Compare it with the
+   fingerprint below.
+3. **Step 1 and 2 of the installer change nothing.** It asks **how often** to check (type
+   **1** for every hour or **2** for every 24 hours; Enter = every hour), finds the main
+   node, and tells you in plain words what installing will do on this node, including
+   any favorites that are only on this node (they go away, but stay in the saved copy).
+4. Asks *Install on node ...?* Type **y**. The installer asks once more (the same
+   question about how often, then *Install now?*). Type **y**.
+
+Fingerprint (sha256) of `install-favorites-sync.sh` 0.2.4:
+
+```
+5fdb90afee4ab94ac3043471ed63edc0ec103956fa0329849956f683bfeb9234
+```
+
+Then reload the AllScan or StumpyWare page to see the list.
+
+Want to keep the favorites that are only on this node (for this node only)? Add
+`--keep-mine` to the end of the line, after the last `$M`.
+
+## Before you install
+
+- ASL3 nodes with **AllScan** or **StumpyWare** (or Supermon) already installed.
+- **Tailscale** on every node, all logged in to your tailnet.
+- All your nodes on the **same version** of Favorites Sync (update the main node first).
 
 ## How it works
 
@@ -68,49 +107,6 @@ or
 ```
 sudo favorites-sync --every daily
 ```
-
-## Before you install
-
-- ASL3 nodes with **AllScan** or **StumpyWare** (or Supermon) already installed.
-- **Tailscale** on every node, all logged in to your tailnet.
-- All your nodes on the **same version** of Favorites Sync (update the main node first).
-
-## Quick install (one line)
-
-Use this same line on every node, **main node first**:
-
-- **On the main node:** type the main node's own number for **both** questions.
-- **On each other node:** type that node's number, then the **main node's** number
-  (or press Enter for 684972).
-
-Log in to the node with SSH, then paste this line and press Enter:
-
-```
-read -rp "This node's number: " N; read -rp "Main node number [684972]: " M; M=${M:-684972}; cd /tmp && curl -fLO https://raw.githubusercontent.com/k4jlb/asl3-favorites-sync/main/install-favorites-sync.sh && sha256sum install-favorites-sync.sh && sudo bash install-favorites-sync.sh $N --master $M --check && read -rp "Install on node $N? [y/N] " a && [[ $a =~ ^[Yy]$ ]] && sudo bash install-favorites-sync.sh $N --master $M
-```
-
-What it does, in order:
-
-1. Asks for **this node's number**, then the **main node's number**.
-2. Downloads the installer into `/tmp` and prints its fingerprint. Compare it with the
-   fingerprint below.
-3. **Step 1 and 2 of the installer change nothing.** It asks **how often** to check (type
-   **1** for every hour or **2** for every 24 hours; Enter = every hour), finds the main
-   node, and tells you in plain words what installing will do on this node, including
-   any favorites that are only on this node (they go away, but stay in the saved copy).
-4. Asks *Install on node ...?* Type **y**. The installer asks once more (the same
-   question about how often, then *Install now?*). Type **y**.
-
-Fingerprint (sha256) of `install-favorites-sync.sh` 0.2.4:
-
-```
-5fdb90afee4ab94ac3043471ed63edc0ec103956fa0329849956f683bfeb9234
-```
-
-Then reload the AllScan or StumpyWare page to see the list.
-
-Want to keep the favorites that are only on this node (for this node only)? Add
-`--keep-mine` to the end of the line, after the last `$M`.
 
 ## Sync right now
 
@@ -190,9 +186,13 @@ under the version number in `sudo favorites-sync --status`, and at the end of
 `sudo favorites-sync --now`. It is also written once in `/var/log/favorites-sync.log`. The
 node reads the newest version number from GitHub at most once a day, during a sync (one
 short line; nothing about your node is sent, nothing is downloaded or installed by itself).
-To turn that off, add the line `UPDATE_CHECK=off` to `/etc/favorites-sync.conf`.
+To turn that off, add this line to `/etc/favorites-sync.conf`:
 
-Run the quick install line again, **main node first**. Your settings, extras and backups
+```
+UPDATE_CHECK=off
+```
+
+**To update:** paste the [one line at the top](#quick-install-one-line) again, **main node first**. Your settings, extras and backups
 are kept. It asks the how-often question again (Enter keeps every hour).
 
 ## Remove (uninstall)
@@ -222,7 +222,13 @@ cd /tmp && curl -fLO https://raw.githubusercontent.com/k4jlb/asl3-favorites-sync
 What remove takes away: the sync program, its timer, its web server setting and its
 shared folder, and its settings file. What it keeps: your favorites list, the backups
 (`/var/lib/favorites-sync/backups`, `/var/backups/favorites-sync`) and the extras
-(`/etc/favorites-sync`). Add `--delete-data` to delete those too.
+(`/etc/favorites-sync`).
+
+**DO NOT RUN NOW** (removes Favorites Sync and also deletes those backups and extras):
+
+```
+sudo bash /tmp/install-favorites-sync.sh --uninstall --delete-data
+```
 
 ## What it adds to your node
 
