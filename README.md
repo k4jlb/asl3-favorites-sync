@@ -208,14 +208,14 @@ Removing it from one node does not touch your other nodes. If you remove it from
 **main node**, the other nodes stop getting changes (they keep their lists).
 
 > [!CAUTION]
-> **🛑 DO NOT RUN NOW.** Removes Favorites Sync; this node's favorites list stays as it is now.
+> **🛑 DO NOT RUN NOW. Removes Favorites Sync; this node's favorites list stays as it is now.**
 >
 > ```
 > sudo bash /tmp/install-favorites-sync.sh --uninstall
 > ```
 
 > [!CAUTION]
-> **🛑 DO NOT RUN NOW.** Removes Favorites Sync AND puts back this node's favorites list as it was before you first installed it; the list as it is now is saved first.
+> **🛑 DO NOT RUN NOW. Removes Favorites Sync AND puts back this node's favorites list as it was before you first installed it; the list as it is now is saved first.**
 >
 > ```
 > sudo bash /tmp/install-favorites-sync.sh --uninstall --put-back
@@ -236,7 +236,7 @@ shared folder, and its settings file. What it keeps: your favorites list, the ba
 (`/etc/favorites-sync`).
 
 > [!CAUTION]
-> **🛑 DO NOT RUN NOW.** Removes Favorites Sync and also deletes those backups and extras.
+> **🛑 DO NOT RUN NOW. Removes Favorites Sync and also deletes those backups and extras.**
 >
 > ```
 > sudo bash /tmp/install-favorites-sync.sh --uninstall --delete-data

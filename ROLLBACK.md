@@ -32,7 +32,7 @@ When you start again, the list you put back **counts as your change and is share
 all your nodes** (on the main node or any other node).
 
 > [!CAUTION]
-> **🛑 DO NOT RUN NOW.** Only when you are happy with the list you put back.
+> **🛑 DO NOT RUN NOW. Only when you are happy with the list you put back.**
 >
 > ```
 > sudo favorites-sync --resume
@@ -41,7 +41,7 @@ all your nodes** (on the main node or any other node).
 ## Undo the whole install
 
 > [!CAUTION]
-> **🛑 DO NOT RUN NOW.** Removes Favorites Sync and puts back this node's list as it was before the first install; the list as it is now is saved first.
+> **🛑 DO NOT RUN NOW. Removes Favorites Sync and puts back this node's list as it was before the first install; the list as it is now is saved first.**
 >
 > ```
 > sudo bash /tmp/install-favorites-sync.sh --uninstall --put-back
