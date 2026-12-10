@@ -10,7 +10,10 @@ nodes get the change**. It works with the favorites list that **AllScan** and
 
 ## Quick install (one line)
 
-Use this same line on every node, **main node first**:
+> [!WARNING]
+> **Install on your MAIN node first**, then the other nodes one at a time.
+
+Use this same line on every node:
 
 1. **Your MAIN node first** (the node you use all the time). Type its own number for
    **both** questions. Its favorites list becomes the starting list for all your nodes.
@@ -156,7 +159,11 @@ sudo nano /etc/favorites-sync/extras.ini
 ## Change the main node
 
 Run this on **every** node (the new main node too), with the new main node's number in
-place of 684972. Changes not yet sent to the old main node are dropped:
+place of 684972.
+
+> [!WARNING]
+> **Changes not yet sent to the old main node are dropped.** If you just changed a favorite,
+> do [Sync right now](#sync-right-now) first.
 
 ```
 sudo favorites-sync --set-master 684972
@@ -200,35 +207,40 @@ are kept. It asks the how-often question again (Enter keeps every hour).
 Removing it from one node does not touch your other nodes. If you remove it from the
 **main node**, the other nodes stop getting changes (they keep their lists).
 
-**DO NOT RUN NOW** (removes Favorites Sync; this node's favorites list stays as it is now):
+> [!CAUTION]
+> **🛑 DO NOT RUN NOW. Removes Favorites Sync; this node's favorites list stays as it is now.**
+>
+> ```
+> sudo bash /tmp/install-favorites-sync.sh --uninstall
+> ```
 
-```
-sudo bash /tmp/install-favorites-sync.sh --uninstall
-```
-
-**DO NOT RUN NOW** (removes Favorites Sync AND puts back this node's favorites list as it
-was before you first installed it; the list as it is now is saved first):
-
-```
-sudo bash /tmp/install-favorites-sync.sh --uninstall --put-back
-```
+> [!CAUTION]
+> **🛑 DO NOT RUN NOW. Removes Favorites Sync AND puts back this node's favorites list as it was before you first installed it; the list as it is now is saved first.**
+>
+> ```
+> sudo bash /tmp/install-favorites-sync.sh --uninstall --put-back
+> ```
 
 (If `/tmp` was emptied by a reboot, download the installer again first:)
 
-```
-cd /tmp && curl -fLO https://raw.githubusercontent.com/k4jlb/asl3-favorites-sync/main/install-favorites-sync.sh
-```
+> [!TIP]
+> **Copy this one line.**
+>
+> ```
+> cd /tmp && curl -fLO https://raw.githubusercontent.com/k4jlb/asl3-favorites-sync/main/install-favorites-sync.sh
+> ```
 
 What remove takes away: the sync program, its timer, its web server setting and its
 shared folder, and its settings file. What it keeps: your favorites list, the backups
 (`/var/lib/favorites-sync/backups`, `/var/backups/favorites-sync`) and the extras
 (`/etc/favorites-sync`).
 
-**DO NOT RUN NOW** (removes Favorites Sync and also deletes those backups and extras):
-
-```
-sudo bash /tmp/install-favorites-sync.sh --uninstall --delete-data
-```
+> [!CAUTION]
+> **🛑 DO NOT RUN NOW. Removes Favorites Sync and also deletes those backups and extras.**
+>
+> ```
+> sudo bash /tmp/install-favorites-sync.sh --uninstall --delete-data
+> ```
 
 ## What it adds to your node
 
