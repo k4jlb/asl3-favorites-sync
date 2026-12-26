@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.2.5 (2026-12-26)
+
+Update the main node first, then the others.
+
+- **A damaged list no longer spreads.** When 3 or more favorites, and at least a quarter of the
+  list, are gone at once, the node stops, changes nothing and says so (also in `--status`).
+  `sudo favorites-sync --undo-deletes` puts them back; `sudo favorites-sync --allow-deletes`
+  deletes them on all nodes.
+- Fix: changes made while the main node is out of reach. A favorite added and then deleted came
+  back, one deleted and then added back got deleted, and an old change could beat a newer one
+  made on the main node. Each change is now noted once, with the time it was first seen.
+- Fix: `--restore` could put a StumpyWare settings backup (or a descriptions backup) in place of
+  the favorites list. It now only takes a real favorites list, and lists only what it can put back.
+- A paused node no longer shares its list, so a restored list can be checked first.
+- Fix: an option that is not understood ran a sync. It now says so and does nothing.
+  (`--uninstall` belongs to the installer; the command says that.)
+- Fix: a favorite changed while a sync was busy could be lost.
+- Fix: a node's own number in a favorite's command is changed to `%node%` for the other nodes.
+- Fix: when a node with its own extras became the main node, favorites added later could go
+  missing on the other nodes.
+- Fix: the same node twice in the list (for example connect and monitor) are two favorites now.
+- Fix: StumpyWare descriptions that did not download are tried again at the next sync.
+- `--preview` also shows changes made on this node that were not sent yet.
+
 ## 0.2.4 (2026-12-08)
 
 - **Newer version notice.** When a newer Favorites Sync is on GitHub, a red **NEWER VERSION**

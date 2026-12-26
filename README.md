@@ -36,17 +36,17 @@ What it does, in order:
 1. Asks for **this node's number**, then the **main node's number**.
 2. Downloads the installer into `/tmp` and prints its fingerprint. Compare it with the
    fingerprint below.
-3. **Step 1 and 2 of the installer change nothing.** It asks **how often** to check (type
-   **1** for every hour or **2** for every 24 hours; Enter = every hour), finds the main
+3. **Step 1 and 2 of the installer change nothing.** It finds the main
    node, and tells you in plain words what installing will do on this node, including
    any favorites that are only on this node (they go away, but stay in the saved copy).
-4. Asks *Install on node ...?* Type **y**. The installer asks once more (the same
-   question about how often, then *Install now?*). Type **y**.
+4. Asks *Install on node ...?* Type **y**. The installer then asks **how often**
+   to check (type **1** for every hour or **2** for every 24 hours; Enter = every hour; not
+   asked again on a node set to 24 hours) and *Install now?* Type **y**.
 
-Fingerprint (sha256) of `install-favorites-sync.sh` 0.2.4:
+Fingerprint (sha256) of `install-favorites-sync.sh` 0.2.5:
 
 ```
-5fdb90afee4ab94ac3043471ed63edc0ec103956fa0329849956f683bfeb9234
+6b155fbf3117d8ca4a0034dbd6a4c85a15a86fbf12491032d2cfb6bbcd3fe4df
 ```
 
 Then reload the AllScan or StumpyWare page to see the list.
@@ -80,7 +80,8 @@ Want to keep the favorites that are only on this node (for this node only)? Add
 9. StumpyWare's own descriptions (typed in its *Change a favorite* box) are copied from
    the main node to the others.
 10. Favorites with the main node's number written in them (`rpt cmd 684972 ilink 3 ...`)
-    are changed to `%node%`, so each node connects itself, not the main node.
+    are changed to `%node%`, so each node connects itself, not the main node. The same goes for
+    another node's own number in a favorite you add there.
 
 ## How often, and how light it is
 
@@ -146,6 +147,25 @@ See what a sync would do, without changing anything:
 ```
 sudo favorites-sync --preview
 ```
+
+## If it says STOPPED: favorites are gone
+
+When many favorites are gone from a node's list at once (3 or more, and at least a quarter of
+the list), the file may be damaged. The node stops, changes nothing and sends nothing until you
+answer. `sudo favorites-sync --status` shows it too.
+
+Put the missing favorites back:
+
+```
+sudo favorites-sync --undo-deletes
+```
+
+> [!CAUTION]
+> **🛑 DO NOT RUN NOW. Only if you deleted those favorites yourself: it deletes them on ALL your nodes.**
+>
+> ```
+> sudo favorites-sync --allow-deletes
+> ```
 
 ## Extras: favorites for one node only
 

@@ -231,4 +231,106 @@ sed -i '/^UPDATE_CHECK=/d' "$B/etc/favorites-sync.conf"
 brun --now >/dev/null 2>&1
 check "tests without FS_VER_URL never go online" '[ ! -e "$B/var/lib/favorites-sync/latest-version" ] && [ ! -e "$B/var/lib/favorites-sync/latest-version.checked" ]'
 
+# ---- 0.2.5: each of these starts with fresh nodes ----
+NP=$((PORT + 100))
+fresh() {   # main node with 6 favorites, nodes A and B in step with it ($1 = the program to start with)
+  local x; NP=$((NP + 3)); T2=$(mktemp -d "$T/fXXXX"); M=$T2/m; A=$T2/a; B=$T2/b
+  PORT=$NP; PA=$((NP + 1)); PB=$((NP + 2))
+  mkapp "$M"; mkapp "$A"; mkapp "$B"
+  ML=$M/var/www/html/allscan/favorites.ini; AL=$A/var/www/html/allscan/favorites.ini; BL=$B/var/www/html/allscan/favorites.ini
+  echo '[general]' > "$ML"; for x in 1 2 3 4 5 6; do addfav "$ML" "Fav 2000$x" "2000$x"; done
+  for x in "$M 684972" "$A 684973" "$B 684971"; do printf 'MASTER_NODE=684972\nTHIS_NODE=%s\n' "${x##* }" > "${x% *}/etc/favorites-sync.conf"; done
+  serve "$M" $PORT; serve "$A" $PA; serve "$B" $PB
+  for x in $PORT $PA $PB; do for _ in $(seq 50); do curl -s -o /dev/null "http://127.0.0.1:$x/" && break; sleep 0.1; done; done
+  mrun >/dev/null; arun >/dev/null; brun >/dev/null
+}
+aoff() { rm -f "$A/var/lib/favorites-sync/master-host"; FS_TEST_PEERS="127.0.0.1:1" FS_ROOT=$A bash "$BIN" "$@" 2>&1; }
+favs() { grep -c ilink "$1"; }
+same() { cmp -s "$ML" "$AL" && cmp -s "$ML" "$BL"; }
+
+echo "22. a damaged list does not spread"
+fresh; AK=$A/var/lib/favorites-sync
+head -5 "$AL" > "$T/cut"; cp "$T/cut" "$AL"
+out=$(arun); mrun >/dev/null; brun >/dev/null
+check "cut short on A: stopped, main and B keep all 6" 'grep -q "STOPPED: 4 of 6" <<<"$out" && [ "$(favs "$ML")" = 6 ] && [ "$(favs "$BL")" = 6 ]'
+check "status says so" 'arun --status | grep -q STOPPED'
+arun --undo-deletes >/dev/null; check "--undo-deletes puts them back" '[ "$(favs "$AL")" = 6 ] && [ ! -e "$AK/held" ] && [ ! -s "$AK/outbox.txt" ]'
+cp "$T/cut" "$AL"; arun >/dev/null; arun --allow-deletes >/dev/null; mrun >/dev/null; brun >/dev/null
+check "--allow-deletes deletes them everywhere" '[ "$(favs "$ML")" = 2 ] && [ "$(favs "$BL")" = 2 ]'
+fresh; : > "$ML"; out=$(mrun); arun >/dev/null
+check "empty on the main node: stopped, A keeps all 6" 'grep -q "STOPPED: 6 of 6" <<<"$out" && [ "$(favs "$AL")" = 6 ]'
+mrun --undo-deletes >/dev/null; check "main node: put back" '[ "$(favs "$ML")" = 6 ]'
+delfav "$AL" 20001; delfav "$AL" 20002; arun >/dev/null; mrun >/dev/null
+check "two deleted by hand is fine" '[ "$(favs "$ML")" = 4 ]'
+
+echo "23. changes made while the main node is out of reach"
+fresh
+addfav "$AL" "New 33333" 33333; aoff >/dev/null; delfav "$AL" 33333; aoff >/dev/null; arun >/dev/null; mrun >/dev/null; arun >/dev/null
+check "added, then deleted: stays deleted" '! grep -q 33333 "$ML" && ! grep -q 33333 "$AL"'
+delfav "$AL" 20003; aoff >/dev/null; addfav "$AL" "Fav 20003" 20003; aoff >/dev/null; aoff >/dev/null
+check "five checks, one change: counted once" 'arun --status | grep -q "Waiting:     1"'
+mrun >/dev/null; arun >/dev/null; check "deleted, then added back: still there" 'grep -q 20003 "$ML" && grep -q 20003 "$AL"'
+sed -i 's/Fav 20001/Old name 20001/' "$AL"; aoff >/dev/null; sleep 1.1
+sed -i 's/Fav 20001/Newer name 20001/' "$ML"; mrun >/dev/null; sleep 1.1; aoff >/dev/null; mrun >/dev/null
+check "a newer change on the main node wins" 'grep -q "Newer name" "$ML"'
+
+echo "24. restore only puts back the right kind of file"
+fresh; K=$A/var/lib/favorites-sync/backups; mkdir -p "$K"; before=$(cat "$AL")
+echo /var/www/html/allscan/favorites.ini | tee "$K/stumpyware-pointer-1.bak" > "$K/before-restore-1.bak"
+arun --restore stumpyware-pointer-1.bak >/dev/null; r1=$?; arun --restore before-restore-1.bak >/dev/null; r2=$?
+check "refused, list as it was, not paused" '[ $r1 = 1 ] && [ $r2 = 1 ] && [ "$(cat "$AL")" = "$before" ] && [ ! -e "$A/var/lib/favorites-sync/paused" ]'
+check "not in the list of backups" '! arun --restore | grep -q pointer'
+D=$A/var/lib/connect-lookup/panel/favorites-desc.txt; echo "20001|now" > "$D"; echo "20001|old" > "$K/descriptions-1.bak"
+arun --restore descriptions-1.bak >/dev/null; arun --restore "$(ls "$K" | grep descriptions-before-restore)" >/dev/null
+check "a descriptions restore can be undone" 'grep -q "|now" "$D" && [ "$(cat "$AL")" = "$before" ]'
+cp "$T/cut" "$K/favorites-1.bak"; mrun >/dev/null; arun --restore favorites-1.bak >/dev/null; arun --resume >/dev/null; mrun >/dev/null
+check "a restored short list is taken as your choice" '[ "$(favs "$ML")" = 2 ]'
+fresh; mkdir -p "$M/var/lib/favorites-sync/backups"; cp "$T/cut" "$M/var/lib/favorites-sync/backups/favorites-1.bak"
+mrun --restore favorites-1.bak >/dev/null; mrun >/dev/null; arun >/dev/null
+check "main node: not shared while paused" '[ "$(favs "$AL")" = 6 ]'
+
+echo "25. options that are not understood do nothing"
+fresh; addfav "$AL" "New 33333" 33333
+for o in --uninstall --stauts status; do arun $o >/dev/null; check "$o: error, no sync" "[ $? = 2 ] && [ ! -s '$A/var/lib/favorites-sync/outbox.txt' ]"; done
+
+echo "26. a favorite added while a sync is busy is kept"
+fresh; mkdir -p "$T2/bin"
+printf '#!/bin/bash\ncase "$*" in *favorites.ini*|*changes.txt*) sleep 1.5 ;; esac\nexec %s "$@"\n' "$(command -v curl)" > "$T2/bin/curl"; chmod +x "$T2/bin/curl"
+addfav "$ML" "Z 77777" 77777; mrun >/dev/null
+( PATH=$T2/bin:$PATH arun >/dev/null ) & w=$!; sleep 0.8; addfav "$AL" "Busy 99999" 99999; wait $w
+( PATH=$T2/bin:$PATH mrun >/dev/null ) & w=$!; sleep 0.6; addfav "$ML" "Busy main 88888" 88888; wait $w
+arun >/dev/null; mrun >/dev/null; arun >/dev/null; brun >/dev/null
+check "both reach every node" 'same && grep -q 99999 "$BL" && grep -q 88888 "$BL"'
+
+echo "27. a node's own number in a command becomes %node%"
+fresh; printf 'label[] = "Hard 44444"\ncmd[] = "rpt cmd 684973 ilink 3 44444"\n' >> "$AL"
+arun >/dev/null; mrun >/dev/null; arun >/dev/null; brun >/dev/null
+check "main and B: %node%" 'same && grep -q "rpt cmd %node% ilink 3 44444" "$BL"'
+
+echo "28. a node with extras becomes the main node"
+fresh; mkdir -p "$A/etc/favorites-sync"; addfav "$A/etc/favorites-sync/extras.ini" "Extra 55555" 55555; arun >/dev/null
+toa() { FS_TEST_PEERS="127.0.0.1:$PA" FS_ROOT=$B bash "$BIN" "$@"; }; asmain() { FS_TEST_PEERS="127.0.0.1:$PB" FS_ROOT=$A bash "$BIN" "$@"; }
+asmain --set-master 684973 >/dev/null; toa --set-master 684973 >/dev/null
+addfav "$BL" "From B 66666" 66666; addfav "$AL" "From A 67676" 67676; toa >/dev/null; asmain >/dev/null; toa >/dev/null
+check "favorites added on both reach both" 'grep -q 66666 "$AL" && grep -q 66666 "$BL" && grep -q 67676 "$BL"'
+check "the extra stays on A only" 'grep -q 55555 "$AL" && ! grep -q 55555 "$BL"'
+s1=$(sha256sum < "$AL"); asmain >/dev/null; check "then nothing more changes" '[ "$s1" = "$(sha256sum < "$AL")" ]'
+
+echo "29. the same node twice in the list"
+fresh; printf 'label[] = "Mon 20001"\ncmd[] = "rpt cmd %%node%% ilink 2 20001"\n' >> "$ML"; addfav "$ML" "Sunday 20002" 20002; mrun >/dev/null; arun >/dev/null
+sleep 1.1   # changes in the same second count as a clash, and the main node wins
+sed -i 's/Mon 20001/Monitor 20001/; s/Sunday 20002/Sunday net 20002/' "$AL"; arun >/dev/null; mrun >/dev/null; arun >/dev/null; brun >/dev/null
+check "renaming one leaves the other" 'same && grep -q "\"Fav 20001\"" "$ML" && grep -q "Monitor 20001" "$ML" && grep -q "\"Fav 20002\"" "$ML" && grep -q "Sunday net" "$ML"'
+sed -i '/"Fav 20002"/{N;d}' "$BL"; brun >/dev/null; mrun >/dev/null; arun >/dev/null; brun >/dev/null
+check "deleting one leaves the other" '! grep -q "\"Fav 20002\"" "$ML" && grep -q "Sunday net" "$ML" && [ "$(grep -c "ilink 3 20002" "$AL")" = 1 ]'
+
+echo "30. descriptions that did not download are tried again"
+fresh; W=$M/var/www/html/favorites-sync; echo "20001|hello" > "$M/var/lib/connect-lookup/panel/favorites-desc.txt"; mrun >/dev/null
+mv "$W/descriptions.txt" "$T2/d"; arun >/dev/null; mv "$T2/d" "$W/descriptions.txt"; arun >/dev/null
+check "there after the next sync" 'grep -qx "20001|hello" "$A/var/lib/connect-lookup/panel/favorites-desc.txt"'
+
+echo "31. preview shows changes not sent yet, and notes nothing"
+delfav "$AL" 20004; out=$(arun --preview)
+check "deleted favorite shown, nothing noted" 'grep -q "deleted: Fav 20004" <<<"$out" && [ ! -s "$A/var/lib/favorites-sync/outbox.txt" ]'
+
 [ $fail = 0 ] && echo "ALL PASSED" || { echo "SOME FAILED"; exit 1; }
