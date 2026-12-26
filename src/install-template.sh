@@ -442,6 +442,7 @@ fi
 
 say ""
 say "First sync:"
+rm -f -- "$DATA/last-desc-sha"   # look at StumpyWare's descriptions again (0.2.4 could miss them)
 "$BIN" --now | sed 's/^/  - /'
 systemctl enable --now favorites-sync.timer >/dev/null 2>&1 && systemctl restart favorites-sync.timer >/dev/null 2>&1
 note "the check $([ "$EVERY" = daily ] && echo 'every 24 hours' || echo 'every hour') is on (and 2 minutes after the node starts)"
