@@ -43,10 +43,10 @@ What it does, in order:
    to check (type **1** for every hour or **2** for every 24 hours; Enter = every hour; not
    asked again on a node set to 24 hours) and *Install now?* Type **y**.
 
-Fingerprint (sha256) of `install-favorites-sync.sh` 0.2.5:
+Fingerprint (sha256) of `install-favorites-sync.sh` 0.2.6:
 
 ```
-6b155fbf3117d8ca4a0034dbd6a4c85a15a86fbf12491032d2cfb6bbcd3fe4df
+d9eafff97631fb9c116b01ee9fe6e9be501e718ad40c817fbfd02e6bd05a88e3
 ```
 
 Then reload the AllScan or StumpyWare page to see the list.
@@ -82,6 +82,18 @@ Want to keep the favorites that are only on this node (for this node only)? Add
 10. Favorites with the main node's number written in them (`rpt cmd 684972 ilink 3 ...`)
     are changed to `%node%`, so each node connects itself, not the main node. The same goes for
     another node's own number in a favorite you add there.
+
+## App Users (StumpyWare 1.9.0 and newer)
+
+The callsigns in StumpyWare's **App Users** box are synced too, at the same time as the favorites.
+
+- **The first time**, the callsigns of all your nodes are put together. None are removed.
+- **After that**, add or remove a callsign on any node, and all your nodes get the change.
+- The box holds at most **40** callsigns. If your nodes have more than that together, the ones that
+  do not fit are named in the result of the sync on the main node, and are not on any node's list
+  after it (they stay in the backup).
+- Names and towns are not synced. Each node looks those up by itself.
+- The **main node** needs StumpyWare for this. Nodes without StumpyWare are left alone.
 
 ## How often, and how light it is
 
@@ -150,7 +162,7 @@ sudo favorites-sync --preview
 
 ## If it says STOPPED: favorites are gone
 
-When many favorites are gone from a node's list at once (3 or more, and at least a quarter of
+When many favorites (or App Users callsigns) are gone from a node's list at once (3 or more, and at least a quarter of
 the list), the file may be damaged. The node stops, changes nothing and sends nothing until you
 answer. `sudo favorites-sync --status` shows it too.
 
@@ -272,7 +284,7 @@ shared folder, and its settings file. What it keeps: your favorites list, the ba
 | `/etc/favorites-sync/extras.ini` | favorites for this node only |
 | `/var/lib/favorites-sync/` | backups (newest 30) and what it needs to remember (also the newest version number on GitHub) |
 | `/var/backups/favorites-sync/` | the list as it was at each install |
-| `/var/www/html/favorites-sync/` | this node's shared list and changes (Tailscale only) |
+| `/var/www/html/favorites-sync/` | this node's shared lists and changes (Tailscale only) |
 | `/etc/apache2/conf-available/favorites-sync.conf` | lets only Tailscale and the node itself read that folder |
 | `/var/log/favorites-sync.log` | what each sync did |
 
@@ -289,6 +301,8 @@ AllScan's sample file (`favorites-Sample.ini`) is never written, because AllScan
 replace it. If that is the list a node uses now, the synced list goes into `favorites.ini`
 in the same folder (AllScan reads it first), and StumpyWare's pointer is moved to it, so
 both apps still show one list. The sample file is left as it is.
+
+App Users are always in `/var/lib/connect-lookup/panel/callfavs.txt` (StumpyWare's own file).
 
 ## If a node's changes do not reach the others
 

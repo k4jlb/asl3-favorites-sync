@@ -168,7 +168,7 @@ if [ "$MODE" = uninstall ]; then
       [ -f "$FIRST/favorites-file.txt" ] && p=$(head -1 "$FIRST/favorites-file.txt") && [[ $p == /*.ini ]] && ldir=$(dirname "$p")
       for f in "$FIRST"/*; do
         case "$(basename "$f")" in
-          favorites-file.txt|favorites-desc.txt) echo "/var/lib/connect-lookup/panel/$(basename "$f")" ;;
+          favorites-file.txt|favorites-desc.txt|callfavs.txt) echo "/var/lib/connect-lookup/panel/$(basename "$f")" ;;
           *.ini) echo "$ldir/$(basename "$f")" ;;
         esac
       done > "$FIRST/where.txt"
@@ -191,7 +191,7 @@ if [ "$MODE" = uninstall ]; then
     systemctl reload apache2 >/dev/null 2>&1
   fi
   if [ -d "$WEB" ]; then
-    for f in favorites.ini descriptions.txt info.json changes.txt acks.txt info.json.tmp; do rm -f -- "/var/www/html/favorites-sync/$f"; done
+    for f in favorites.ini descriptions.txt info.json changes.txt acks.txt appusers.txt appchanges.txt appacks.txt info.json.tmp; do rm -f -- "/var/www/html/favorites-sync/$f"; done
     rmdir "$WEB" 2>/dev/null && note "removed $WEB"
   fi
   if [ "$PUTBACK" = 1 ]; then
@@ -352,6 +352,12 @@ else
   say "  - If two nodes change the same favorite at the same time, the main node wins."
   say "  - If main node $MASTER is off or out of reach, nothing is changed here."
 fi
+if [ -d /var/lib/connect-lookup/panel ]; then
+  say "  - StumpyWare's App Users callsigns are synced too. The first time, the callsigns of"
+  say "    all your nodes are put together (none are removed). After that, add or remove one"
+  say "    on ANY node and all of them get the change."
+  sed -n 's/^App Users only/    App Users only/p' <<<"$PREVIEW"
+fi
 say "  - How often: it checks $([ "$EVERY" = daily ] && echo 'once every 24 hours' || echo 'once an hour'), and 2 minutes after the node starts."
 say "    Each check takes about a second and reads one tiny file (about 250 bytes)."
 say "    Nothing runs between checks. To sync right away:  sudo favorites-sync --now"
@@ -388,7 +394,7 @@ for f in "$LIST" "$INUSE"; do
   [ -n "$f" ] && [ -f "$f" ] && cp -p "$f" "$BK/install-$STAMP/" && printf '%s\n' "$f" >> "$BK/install-$STAMP/where.txt" && note "saved your list as it is now: $BK/install-$STAMP/$(basename "$f")"
 done
 [ -f "$LIST" ] || printf '%s\n' "$LIST" > "$BK/install-$STAMP/made.txt"   # a list file this install makes (taken away by --put-back)
-for f in /var/lib/connect-lookup/panel/favorites-file.txt /var/lib/connect-lookup/panel/favorites-desc.txt; do
+for f in /var/lib/connect-lookup/panel/favorites-file.txt /var/lib/connect-lookup/panel/favorites-desc.txt /var/lib/connect-lookup/panel/callfavs.txt; do
   [ -f "$f" ] && cp -p "$f" "$BK/install-$STAMP/" && printf '%s\n' "$f" >> "$BK/install-$STAMP/where.txt"
 done
 CHANGED=1

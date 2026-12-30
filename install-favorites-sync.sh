@@ -28,7 +28,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac
 
-VERSION="0.2.5"
+VERSION="0.2.6"
 MARK="favorites-sync-installer-v1"
 DEFAULT_MASTER=684972
 BIN=/usr/local/sbin/favorites-sync
@@ -109,15 +109,17 @@ emit_bin() { cat <<'FS_EOF_BIN'
 #!/bin/bash
 # favorites-sync-installer-v1
 # ======================================================================
-#  ASL3 Favorites Sync - the part that runs on the node (version 0.2.5)
+#  ASL3 Favorites Sync - the part that runs on the node (version 0.2.6)
 #
 #  Keeps the favorites list the same on all your nodes, both ways.
 #  The main node (a setting) starts the list: a new node first takes the
 #  main node's list. After that, a favorite added, deleted or renamed on
 #  ANY node reaches all of them. Each node shares only what was changed
 #  on it; the main node collects those changes and every node copies the
-#  main node's list again. Runs 2 minutes after start-up, then once an
-#  hour (a setting), over Tailscale. A backup is made before every change.
+#  main node's list again. The callsigns in StumpyWare's App Users box are
+#  synced the same way (StumpyWare 1.9.0 and newer). Runs 2 minutes after
+#  start-up, then once an hour (a setting), over Tailscale. A backup is
+#  made before every change.
 #
 #  sudo favorites-sync --now        sync now (the timer also runs it once an hour)
 #  sudo favorites-sync --status     settings, list file, last result
@@ -133,7 +135,7 @@ emit_bin() { cat <<'FS_EOF_BIN'
 #
 #  ASL3 Favorites Sync - Copyright (C) 2026 K4JLB - GPL-3.0-or-later
 # ======================================================================
-VERSION="0.2.5"
+VERSION="0.2.6"
 R=${FS_ROOT:-}                       # tests run the whole thing inside a folder
 CONF=${FS_CONF:-$R/etc/favorites-sync.conf}
 EXTRAS=$R/etc/favorites-sync/extras.ini
@@ -160,7 +162,7 @@ for a in "$@"; do
     --restore) MODE=restore ;;
     --timer) QUIET=1 ;;
     --version) echo "$VERSION"; exit 0 ;;
-    --help|-h) sed -n '3,25p' "$0" | sed 's/^#  \{0,1\}//'; exit 0 ;;
+    --help|-h) sed -n '3,28p' "$0" | sed 's/^#  \{0,1\}//'; exit 0 ;;
     --uninstall|--put-back|--delete-data)
       echo "Nothing was done. Removing Favorites Sync is done with the installer, not with this command."
       echo "How to: https://github.com/k4jlb/asl3-favorites-sync#remove-uninstall"; exit 2 ;;
@@ -374,12 +376,21 @@ valid_ini() { php -r 'exit(@parse_ini_file($argv[1], true) === false ? 1 : 0);' 
 #  made the main node later). Only Tailscale and the node itself can
 #  read it (see /etc/apache2/conf-available/favorites-sync.conf).
 # ----------------------------------------------------------------------
+pub() { cmp -s "$1" "$WEB/$2" || { install -m 644 "$1" "$WEB/$2"; changed=1; }; }   # (changed belongs to the caller)
+unpub() { [ -e "$WEB/$1" ] && { rm -f -- "${WEB:?}/${1:?}"; changed=1; }; return 0; }
+web_sha() { [ -f "$WEB/$1" ] && sha_of "$WEB/$1"; }
+write_info() {   # the small file the other nodes read first
+  [ -f "$WEB/favorites.ini" ] || return 0
+  printf '{"tool":"favorites-sync","version":"%s","node":"%s","main":"%s","count":%s,"sha256":"%s","desc_sha256":"%s","changes_sha":"%s","acks_sha":"%s","appusers_sha":"%s","appchanges_sha":"%s","appacks_sha":"%s","updated":"%s"}\n' \
+    "$VERSION" "$THIS_NODE" "$MASTER_NODE" "$(count_favs "$WEB/favorites.ini")" "$(sha_of "$WEB/favorites.ini")" \
+    "$(web_sha descriptions.txt)" "$(web_sha changes.txt)" "$(web_sha acks.txt)" \
+    "$(web_sha appusers.txt)" "$(web_sha appchanges.txt)" "$(web_sha appacks.txt)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$WEB/info.json.tmp" \
+    && chmod 644 "$WEB/info.json.tmp" && mv -f "$WEB/info.json.tmp" "$WEB/info.json"
+}
 publish() {   # $1 the list in use
   local list=$1 tmp changed=0
   [ -d "$WEB" ] || return 0
   tmp=$(mktemp) || return 0
-  pub() { cmp -s "$1" "$WEB/$2" || { install -m 644 "$1" "$WEB/$2"; changed=1; }; }
-  unpub() { [ -e "$WEB/$1" ] && { rm -f -- "${WEB:?}/${1:?}"; changed=1; }; return 0; }
   strip_extras "$list" > "$tmp"; printf '\n' >> "$tmp"; pub "$tmp" favorites.ini
   if [ -f "$SWP/favorites-desc.txt" ]; then pub "$SWP/favorites-desc.txt" descriptions.txt; else unpub descriptions.txt; fi
   if is_main; then
@@ -388,13 +399,7 @@ publish() {   # $1 the list in use
     cat "$OUTBOX" 2>/dev/null > "$tmp"; pub "$tmp" changes.txt; unpub acks.txt
   fi
   rmtmp "$tmp"
-  if [ "$changed" = 1 ] || ! grep -q "\"version\":\"$VERSION\",\"node\":\"$THIS_NODE\",\"main\":\"$MASTER_NODE\"" "$WEB/info.json" 2>/dev/null; then
-    printf '{"tool":"favorites-sync","version":"%s","node":"%s","main":"%s","count":%s,"sha256":"%s","desc_sha256":"%s","changes_sha":"%s","acks_sha":"%s","updated":"%s"}\n' \
-      "$VERSION" "$THIS_NODE" "$MASTER_NODE" "$(count_favs "$WEB/favorites.ini")" "$(sha_of "$WEB/favorites.ini")" \
-      "$([ -f "$WEB/descriptions.txt" ] && sha_of "$WEB/descriptions.txt")" "$([ -f "$WEB/changes.txt" ] && sha_of "$WEB/changes.txt")" \
-      "$([ -f "$WEB/acks.txt" ] && sha_of "$WEB/acks.txt")" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$WEB/info.json.tmp" \
-      && chmod 644 "$WEB/info.json.tmp" && mv -f "$WEB/info.json.tmp" "$WEB/info.json"
-  fi
+  if [ "$changed" = 1 ] || ! grep -q "\"version\":\"$VERSION\",\"node\":\"$THIS_NODE\",\"main\":\"$MASTER_NODE\"" "$WEB/info.json" 2>/dev/null; then write_info; fi
 }
 
 # ----------------------------------------------------------------------
@@ -702,6 +707,8 @@ do_main() {   # $1 = 1 for preview only
 }
 
 # ---------------- the other nodes ----------------
+MHOST=""        # where the main node was found in this run
+MTRIED=""       # 1 = looked for it already
 do_follower() {   # $1 = 1 for preview only
   local preview=${1:-0} h dir info msha dsha asha mlist base shared new mdesc ndesc changes=0 msg pend only try descok=1
   LOOKONLY=$preview
@@ -716,10 +723,12 @@ do_follower() {   # $1 = 1 for preview only
   fi
   pend=$(grep -c . "$OUTBOX" 2>/dev/null); pend=${pend:-0}
   # 2. the main node
+  MTRIED=1
   wait_for_tailscale || { rmtmp "$dir"; result "Tailscale is not up. Kept the current list."; return 0; }
   h=$(find_master) || {
     rmtmp "$dir"; [ "$preview" = 0 ] && [ -n "$CUR" ] && publish "$CUR"
     result "Could not reach main node $MASTER_NODE on Tailscale. Kept the current list.$([ "$pend" -gt 0 ] && echo " $pend change(s) made here will be sent when it is back.")"; return 0; }
+  MHOST=$h
   info=$(fetch "$h/favorites-sync/info.json")
   msha=$(json_val sha256 <<<"$info"); dsha=$(json_val desc_sha256 <<<"$info"); asha=$(json_val acks_sha <<<"$info")
   # nothing changed anywhere: stop after the small info.json
@@ -798,8 +807,204 @@ do_follower() {   # $1 = 1 for preview only
   result "$msg"
 }
 
+# ----------------------------------------------------------------------
+#  App Users (0.2.6): the callsigns in StumpyWare's App Users box (StumpyWare 1.9.0 and newer).
+#  One callsign per line, at most 40, in callfavs.txt. Synced the same way as the favorites: each
+#  node shares only what was changed on it, the main node collects that, and every node copies the
+#  main node's list. The first time, the lists of all nodes are put together (nothing is removed).
+#  callnames.json (names and towns) is not synced: each node fills that in by itself.
+#  A change line: id <TAB> time <TAB> node <TAB> add|del <TAB> callsign
+# ----------------------------------------------------------------------
+AUF=$SWP/callfavs.txt
+AUMAX=40                           # StumpyWare reads no more than this
+AUSNAP=$DATA/appusers-snapshot     # the list as this node last wrote it
+AUOUT=$DATA/appusers-outbox        # this node's changes the main node has not taken in yet
+AUAPPLIED=$DATA/appusers-applied   # main node: changes already taken in
+AUTIMES=$DATA/appusers-times       # main node: callsign <TAB> time of its last change
+AUHELD=$DATA/appusers-held
+AUALLOW=$DATA/appusers-allow-deletes
+AULAST=$DATA/appusers-last-result
+AUCALL='[A-Z0-9]{3,10}(/[A-Z0-9]{1,4})?(-[A-Z0-9]{1,3})?'   # the same test StumpyWare does (and at least one letter)
+
+au_here() { [ -d "$SWP" ]; }
+au_lines() { head -c 20000 "$1" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | LC_ALL=C tr a-z A-Z | grep -v '^$'; }
+au_good() { LC_ALL=C grep -xE "$AUCALL" | LC_ALL=C grep '[A-Z]'; }
+au_read() { au_lines "$1" | au_good | awk '!s[$0]++' | head -n $AUMAX; }
+au_clean() { [ "$(au_lines "$1" | grep -c .)" = "$(au_lines "$1" | au_good | grep -c .)" ]; }   # nothing in it we do not know
+au_names() { tr '\n' ' ' < "$1" | sed 's/ *$//'; }
+au_result() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" > "$AULAST"; log "App Users: $*"; }
+# StumpyWare's own lock, so its Add and Remove never cross with ours. Opened for reading only; when
+# it is not there yet it is made with the folder's owner (StumpyWare must be able to open it).
+au_lock() {
+  local l=$SWP/cf.lock t
+  if [ ! -e "$l" ]; then
+    t=$(mktemp "$SWP/.cfXXXXXX") || return 1
+    chown --reference="$SWP" "$t" 2>/dev/null; chmod 664 "$t"
+    mv -n "$t" "$l"; rm -f -- "$t"
+  fi
+  exec 8<"$l" || return 1
+  flock -w 5 8 || { exec 8<&-; return 1; }
+}
+au_unlock() { exec 8<&-; }
+au_put() {   # $1 the new list, $2 the list now
+  if [ -e "$AUF" ]; then cmp -s "$1" "$2" && return 0; else [ -s "$1" ] || return 0; fi
+  backup "$AUF" appusers
+  put_in_place "$1" "$AUF"
+}
+au_publish() {
+  local tmp changed=0
+  [ -d "$WEB" ] || return 0
+  tmp=$(mktemp) || return 0
+  if is_main; then
+    cat "$AUSNAP" 2>/dev/null > "$tmp"; pub "$tmp" appusers.txt
+    tail -n 500 "$AUAPPLIED" 2>/dev/null > "$tmp"; pub "$tmp" appacks.txt; unpub appchanges.txt
+  else
+    cat "$AUOUT" 2>/dev/null > "$tmp"; pub "$tmp" appchanges.txt; unpub appusers.txt; unpub appacks.txt
+  fi
+  rmtmp "$tmp"
+  [ "$changed" = 0 ] || write_info
+}
+# The list now goes to $dir/cur, and what was changed by hand since the last sync is noted (once).
+# Returns 1 and changes nothing when the list looks damaged.
+au_collect() {
+  local now t adds dels total
+  now=$(date +%s); : > "$dir/ops"
+  if [ -e "$AUF" ]; then
+    au_clean "$AUF" || { au_result "there is something in $AUF that is not a callsign. It was left as it is, and nothing was sent."; return 1; }
+    au_read "$AUF" > "$dir/cur"
+  else cat "$AUSNAP" 2>/dev/null > "$dir/cur"; fi   # a missing file is not "all deleted" (StumpyWare leaves an empty one)
+  if [ -f "$AUSNAP" ]; then
+    t=$now
+    grep -vxFf "$AUSNAP" "$dir/cur" > "$dir/adds"; grep -vxFf "$dir/cur" "$AUSNAP" > "$dir/dels"
+    dels=$(grep -c . "$dir/dels"); total=$(grep -c . "$AUSNAP")
+    if [ "$dels" -ge 3 ] && [ $((dels * 4)) -ge "$total" ] && [ ! -f "$AUALLOW" ]; then
+      printf 'STOPPED: %s of %s App Users callsigns are gone from this node. Is the file damaged? The App Users list was not changed or sent.\n' "$dels" "$total" > "$AUHELD"
+      au_result "$(cat "$AUHELD")"
+      say "  To put the missing callsigns back:             sudo favorites-sync --undo-deletes"
+      say "  If you deleted them yourself (all nodes):      sudo favorites-sync --allow-deletes"
+      return 1
+    fi
+  else   # first time: what only this node has is added everywhere, unless it was deleted on the main node before
+    t=1; : > "$dir/dels"; : > "$dir/adds"
+    is_main || grep -vxFf "$dir/mlist" "$dir/cur" > "$dir/adds"
+  fi
+  rm -f -- "$AUHELD" "$AUALLOW"
+  { sed 's/^/add\t/' "$dir/adds"; sed 's/^/del\t/' "$dir/dels"; } | awk -v n="$THIS_NODE" -v now="$now" -v t="$t" -v r="$RANDOM" '
+    { printf "%s-%s-%s-%d\t%s\t%s\t%s\n", n, now, r, NR, t, n, $0 }' > "$dir/ops"
+  if [ -s "$dir/ops" ]; then
+    if is_main; then
+      { cat "$AUTIMES" 2>/dev/null; awk -F'\t' '{ print $5 "\t" $2 }' "$dir/ops"; } | awk -F'\t' '{ t[$1] = $2 } END { for (k in t) print k "\t" t[k] }' > "$AUTIMES.tmp" && mv -f "$AUTIMES.tmp" "$AUTIMES" || return 1
+    else
+      cat "$AUOUT" "$dir/ops" 2>/dev/null | awk -F'\t' '{ line[NR] = $0; k[NR] = $5; last[$5] = NR } END { for (i = 1; i <= NR; i++) if (last[k[i]] == i) print line[i] }' > "$AUOUT.tmp" && mv -f "$AUOUT.tmp" "$AUOUT" || return 1
+    fi
+  fi
+  cp "$dir/cur" "$AUSNAP.tmp" && mv -f "$AUSNAP.tmp" "$AUSNAP"
+}
+# put change lines ($2, oldest first) into a list ($1) -> stdout. $3 (or "") = times: an older change than
+# the one noted there is not taken; the times are written back to it. No room left: told in $dir/full.
+au_apply() {
+  awk -F'\t' -v tf="$3" -v max=$AUMAX -v now="$(date +%s)" -v full="$dir/full" '
+    BEGIN { if (tf != "") { while ((getline ln < tf) > 0) { split(ln, a, "\t"); mt[a[1]] = a[2] + 0 }; close(tf) } }
+    FILENAME == ARGV[1] { if ($1 != "") { o[++n] = $1; in_[$1] = 1; c++ }; next }
+    { t = $2 + 0; if (t > now + 0) t = now + 0
+      if (tf != "" && ($5 in mt) && mt[$5] >= t) next
+      if ($4 == "add" && !($5 in in_)) { if (c >= max) { print $5 > full; next }; in_[$5] = 1; o[++n] = $5; c++ }
+      if ($4 == "del" && ($5 in in_)) { delete in_[$5]; c-- }
+      mt[$5] = t }
+    END { for (i = n; i >= 1; i--) if ((o[i] in in_) && !(o[i] in d)) { d[o[i]] = 1; keep[i] = 1 }
+          for (i = 1; i <= n; i++) if (i in keep) print o[i]
+          if (tf != "") { printf "" > tf; for (k in mt) print k "\t" mt[k] > tf } }' "$1" "$2"
+}
+au_finish() {   # under the lock: write $dir/new, remember it, let go of the lock, share it, say what happened
+  local msg=""
+  if ! au_put "$dir/new" "$dir/cur"; then au_unlock; au_result "could not write $AUF. The list was left as it is."; return 1; fi
+  cp "$dir/new" "$AUSNAP.tmp" && mv -f "$AUSNAP.tmp" "$AUSNAP"
+  if is_main && [ -s "$dir/inbox" ]; then
+    mv -f "$dir/times" "$AUTIMES"
+    cut -f1 "$dir/inbox" >> "$AUAPPLIED"; tail -n 2000 "$AUAPPLIED" > "$AUAPPLIED.tmp" && mv -f "$AUAPPLIED.tmp" "$AUAPPLIED"
+  fi
+  au_unlock
+  au_publish
+  grep -vxFf "$dir/cur" "$dir/new" > "$dir/in"; grep -vxFf "$dir/new" "$dir/cur" > "$dir/gone"
+  [ -s "$dir/in" ] && msg="$msg Added here: $(au_names "$dir/in")."
+  [ -s "$dir/gone" ] && msg="$msg Removed here: $(au_names "$dir/gone")."
+  [ -s "$dir/ops" ] && msg="$msg $(grep -c . "$dir/ops") change(s) made here since the last sync."
+  [ -s "$dir/full" ] && msg="$msg NOT added, the list is full ($AUMAX): $(au_names "$dir/full")."
+  if [ -n "$msg" ]; then au_result "$(grep -c . "$dir/new") callsigns.$msg"
+  else ( log() { say "$*"; }; au_result "$(grep -c . "$dir/new") callsigns, in step." ); fi   # nothing new: not in the log
+  return 0
+}
+au_main() {
+  local dir=$1 node h info csha
+  : > "$dir/inbox"; : > "$dir/raw"
+  while read -r node h; do   # the nodes the favorites sync just saw
+    info=$(fetch "$h/favorites-sync/info.json" 4) || continue
+    [ "$(info_node <<<"$info")" = "$node" ] && [ "$(json_val main <<<"$info")" = "$THIS_NODE" ] || continue
+    csha=$(json_val appchanges_sha <<<"$info"); [ -n "$csha" ] || continue
+    fetch "$h/favorites-sync/appchanges.txt" 10 > "$dir/c" && [ "$(sha_of "$dir/c")" = "$csha" ] || continue
+    LC_ALL=C grep -xE "[0-9-]{5,60}	[0-9]{1,12}	[0-9]{3,7}	(add|del)	$AUCALL" "$dir/c" >> "$dir/raw"
+  done < <(cat "$DATA/peers-seen" 2>/dev/null)
+  awk -F'\t' 'FILENAME == ARGV[1] { a[$1] = 1; next } !($1 in a)' <(echo "__none__"; cat "$AUAPPLIED" 2>/dev/null) "$dir/raw" | sort -s -t$'\t' -k2,2n > "$dir/inbox"
+  au_lock || { au_result "StumpyWare is using the list right now. The next sync tries again."; return 0; }
+  if ! au_collect; then au_unlock; return 1; fi
+  rm -f -- "$AUOUT"   # left from when this was not the main node
+  cat "$AUTIMES" 2>/dev/null > "$dir/times"
+  au_apply "$dir/cur" "$dir/inbox" "$dir/times" > "$dir/new" || { au_unlock; return 1; }
+  au_finish
+}
+au_follower() {
+  local dir=$1 info sha asha got=0
+  if [ -z "$MTRIED" ]; then wait_for_tailscale && MHOST=$(find_master); fi
+  if [ -n "$MHOST" ] && info=$(fetch "$MHOST/favorites-sync/info.json") && sha=$(json_val appusers_sha <<<"$info") && [ -n "$sha" ]; then
+    asha=$(json_val appacks_sha <<<"$info")
+    fetch "$MHOST/favorites-sync/appusers.txt" 20 > "$dir/m" && [ "$(sha_of "$dir/m")" = "$sha" ] && au_clean "$dir/m" \
+      && fetch "$MHOST/favorites-sync/appacks.txt" 20 > "$dir/acks" && [ "$(sha_of "$dir/acks")" = "$asha" ] && got=1
+    [ $got = 1 ] || au_result "the main node's list did not download whole. Kept the current list."
+  fi
+  # main node out of reach, or it does not share App Users (older version): only note what was changed here
+  [ $got = 1 ] || [ -f "$AUSNAP" ] || return 0
+  [ $got = 1 ] && au_read "$dir/m" > "$dir/mlist"
+  au_lock || { au_result "StumpyWare is using the list right now. The next sync tries again."; return 0; }
+  if ! au_collect; then au_unlock; return 1; fi
+  if [ $got = 0 ]; then au_unlock; au_publish; return 0; fi
+  if [ -s "$AUOUT" ]; then   # what the main node has taken in is done
+    awk -F'\t' 'FILENAME == ARGV[1] { a[$1] = 1; next } !($1 in a)' <(echo "__none__"; cat "$dir/acks") "$AUOUT" > "$AUOUT.tmp" && mv -f "$AUOUT.tmp" "$AUOUT"
+  fi
+  cat "$AUOUT" 2>/dev/null > "$dir/out"
+  au_apply "$dir/mlist" "$dir/out" "" > "$dir/new" || { au_unlock; return 1; }
+  au_finish
+}
+au_preview() {
+  local dir=$1 n sha
+  if [ -e "$AUF" ]; then au_read "$AUF" > "$dir/cur"; else : > "$dir/cur"; fi
+  n=$(grep -c . "$dir/cur")
+  if is_main; then say "App Users: $n callsigns on this node, shared with your other nodes."; return 0; fi
+  sha=$([ -n "$MHOST" ] && fetch "$MHOST/favorites-sync/info.json" | json_val appusers_sha)
+  if [ -z "$MHOST" ]; then say "App Users: $n callsigns on this node."; return 0; fi
+  if [ -z "$sha" ]; then say "App Users: $n callsigns on this node. The main node does not share App Users yet (it needs Favorites Sync 0.2.6 or newer)."; return 0; fi
+  fetch "$MHOST/favorites-sync/appusers.txt" 20 > "$dir/m"; au_read "$dir/m" > "$dir/mlist"
+  say "App Users: $n callsigns on this node, $(grep -c . "$dir/mlist") on the main node."
+  grep -vxFf "$dir/mlist" "$dir/cur" > "$dir/a"; grep -vxFf "$dir/cur" "$dir/mlist" > "$dir/b"
+  if [ ! -f "$AUSNAP" ]; then
+    [ -s "$dir/a" ] && say "App Users only on this node (they are added on all nodes): $(au_names "$dir/a")"
+    [ -s "$dir/b" ] && say "App Users only on the main node (they are added here): $(au_names "$dir/b")"
+  else
+    grep -vxFf "$AUSNAP" "$dir/cur" > "$dir/a"; grep -vxFf "$dir/cur" "$AUSNAP" > "$dir/b"
+    [ -s "$dir/a" ] && say "App Users added here since the last sync: $(au_names "$dir/a")"
+    [ -s "$dir/b" ] && [ -e "$AUF" ] && say "App Users deleted here since the last sync: $(au_names "$dir/b")"
+  fi
+  return 0
+}
+au_sync() {   # $1 = 1 for preview only
+  local d rc
+  au_here || return 0
+  d=$(mktemp -d) || return 1
+  if [ "$1" = 1 ]; then au_preview "$d"; elif is_main; then au_main "$d"; else au_follower "$d"; fi
+  rc=$?; rmtmp "$d"; return $rc
+}
+
 do_sync() {   # $1 = 1 for preview only
-  local preview=${1:-0}
+  local preview=${1:-0} rc
   [ -n "$MASTER_NODE" ] && [ -n "$THIS_NODE" ] || { result "Not set up: no main node or no node number in $CONF"; return 1; }
   resolve_list || { result "No favorites list found (AllScan, StumpyWare or Supermon). Nothing done."; return 1; }
   mkdir -p "$DATA"
@@ -807,6 +1012,9 @@ do_sync() {   # $1 = 1 for preview only
     result "Paused: not syncing (sudo favorites-sync --resume to start again)"; return 0
   fi
   if is_main; then do_main "$preview"; else do_follower "$preview"; fi
+  rc=$?
+  au_sync "$preview" || rc=1   # on its own: a problem with one list does not hold up the other
+  return $rc
 }
 
 take_lock() { mkdir -p "$DATA"; exec 9>"$DATA/.lock"; flock -w 120 9 || { echo "Another sync is running. Try again in a minute."; exit 1; }; }
@@ -858,8 +1066,12 @@ case "$MODE" in
       echo "Waiting:     $w change(s) made here, not yet taken in by the main node"
       [ -f "$EXTRAS" ] && echo "Extras:      $(count_favs "$EXTRAS") (this node only, in $EXTRAS)"
     fi
+    if au_here && { [ -e "$AUF" ] || [ -f "$AUSNAP" ]; }; then
+      echo "App Users:   $([ -e "$AUF" ] && au_read "$AUF" | grep -c . || echo 0) callsigns$([ -f "$AULAST" ] && echo " (last sync: $(cat "$AULAST"))")"
+      is_main || [ ! -s "$AUOUT" ] || echo "             $(grep -c . "$AUOUT") change(s) made here, not yet taken in by the main node"
+    fi
     [ -f "$DATA/paused" ] && echo "PAUSED:      yes (sudo favorites-sync --resume to start again)"
-    [ -f "$DATA/held" ] && { cat "$DATA/held"
+    [ -f "$DATA/held" ] || [ -f "$AUHELD" ] && { cat "$DATA/held" "$AUHELD" 2>/dev/null
       echo "  To put them back:                         sudo favorites-sync --undo-deletes"
       echo "  If you deleted them yourself (all nodes): sudo favorites-sync --allow-deletes"; }
     echo "Last run:    $(cat "$DATA/last-result" 2>/dev/null || echo never)"
@@ -875,10 +1087,20 @@ case "$MODE" in
       fi
     fi ;;
   allow-deletes) need_root; take_lock
-    [ -f "$DATA/held" ] || { echo "Nothing is waiting for an answer. Nothing was done."; exit 0; }
-    : > "$DATA/allow-deletes"; do_sync 0 ;;
+    [ -f "$DATA/held" ] || [ -f "$AUHELD" ] || { echo "Nothing is waiting for an answer. Nothing was done."; exit 0; }
+    [ -f "$DATA/held" ] && : > "$DATA/allow-deletes"
+    [ -f "$AUHELD" ] && : > "$AUALLOW"
+    do_sync 0 ;;
   undo-deletes) need_root; take_lock
-    [ -f "$DATA/held" ] || { echo "Nothing is waiting for an answer. Nothing was done."; exit 0; }
+    [ -f "$DATA/held" ] || [ -f "$AUHELD" ] || { echo "Nothing is waiting for an answer. Nothing was done."; exit 0; }
+    if [ -f "$AUHELD" ] && [ -f "$AUSNAP" ]; then
+      au_lock || { echo "StumpyWare is using the App Users list right now. Try again in a minute."; exit 1; }
+      backup "$AUF" appusers
+      put_in_place "$AUSNAP" "$AUF" || { echo "Could not write $AUF."; exit 1; }
+      au_unlock; rm -f -- "$AUHELD"
+      echo "The App Users callsigns are back as they were at the last sync ($(grep -c . "$AUSNAP") callsigns)."
+    fi
+    [ -f "$DATA/held" ] || { do_sync 0; exit; }
     resolve_list || { echo "No favorites list found."; exit 1; }
     f=$DATA/last-good.ini; [ -f "$f" ] || f=$WEB/favorites.ini
     [ -f "$f" ] && valid_ini "$f" && [ "$(count_favs "$f")" -ge 1 ] || { echo "No good copy of the list was found. See the backups with: sudo favorites-sync --restore"; exit 1; }
@@ -892,7 +1114,7 @@ case "$MODE" in
     if grep -q '^MASTER_NODE=' "$CONF" 2>/dev/null; then sed -i "s/^MASTER_NODE=.*/MASTER_NODE=$ARG/" "$CONF"; else echo "MASTER_NODE=$ARG" >> "$CONF"; fi
     take_lock
     # a new main node: start over from its list (changes not yet sent to the old main node are dropped)
-    for f in master-host snapshot.txt outbox.txt last-good.ini held allow-deletes last-written-keys last-written-sha last-extras-sha last-master-sha last-desc-sha applied-ids main-change-times peers-seen; do rm -f -- "${DATA:?}/$f"; done
+    for f in master-host snapshot.txt outbox.txt last-good.ini held allow-deletes last-written-keys last-written-sha last-extras-sha last-master-sha last-desc-sha applied-ids main-change-times peers-seen appusers-snapshot appusers-outbox appusers-applied appusers-times appusers-held appusers-allow-deletes; do rm -f -- "${DATA:?}/$f"; done
     for f in "$DATA"/peer-*.sha; do [ -e "$f" ] && rm -f -- "$f"; done
     MASTER_NODE=$ARG
     echo "Main node is now $ARG."
@@ -911,11 +1133,13 @@ case "$MODE" in
   resume) need_root; take_lock; rm -f -- "${DATA:?}/paused"; echo "Syncing again."; do_sync 0 ;;
   restore) need_root
     if [ -z "$ARG" ]; then
-      echo "Backups (newest first):"; ls -1t "$BK" 2>/dev/null | grep -E '^(favorites|descriptions|before-restore)-' | sed 's/^/  /' || true
+      echo "Backups (newest first):"; ls -1t "$BK" 2>/dev/null | grep -E '^(favorites|descriptions|appusers|before-restore)-' | sed 's/^/  /' || true
       echo "To put one back:  sudo favorites-sync --restore NAME"; exit 0
     fi
     f=$BK/$(basename "$ARG"); [ -f "$f" ] || { echo "No backup called $ARG"; exit 1; }
     case "$(basename "$f")" in
+      appusers-*) t=$AUF; b=appusers-before-restore
+        au_here && au_clean "$f" || { echo "$ARG could not be put back (StumpyWare is not here, or it is not a list of callsigns). Nothing was changed."; exit 1; } ;;
       descriptions-*) t=$SWP/favorites-desc.txt; b=descriptions-before-restore ;;
       favorites-*|before-restore-*)
         if ! valid_ini "$f" || [ "$(count_favs "$f")" -lt 1 ]; then echo "$ARG has no favorites in it, so it was not put back. Nothing was changed."; exit 1; fi
@@ -923,8 +1147,10 @@ case "$MODE" in
       *) echo "$ARG is not a favorites list, so it was not put back. Nothing was changed."; exit 1 ;;
     esac
     take_lock
+    if [ "$t" = "$AUF" ]; then au_lock || { echo "StumpyWare is using the App Users list right now. Try again in a minute."; exit 1; }; fi
     backup "$t" "$b"
     put_in_place "$f" "$t" || { echo "Could not write $t."; exit 1; }
+    if [ "$t" = "$AUF" ]; then au_unlock; : > "$AUALLOW"; fi
     : > "$DATA/paused"
     [ "$t" = "${LIST:-}" ] && : > "$DATA/allow-deletes"   # you chose this list: do not ask about favorites missing from it
     echo "Put back $f into $t."
@@ -1028,7 +1254,7 @@ if [ "$MODE" = uninstall ]; then
       [ -f "$FIRST/favorites-file.txt" ] && p=$(head -1 "$FIRST/favorites-file.txt") && [[ $p == /*.ini ]] && ldir=$(dirname "$p")
       for f in "$FIRST"/*; do
         case "$(basename "$f")" in
-          favorites-file.txt|favorites-desc.txt) echo "/var/lib/connect-lookup/panel/$(basename "$f")" ;;
+          favorites-file.txt|favorites-desc.txt|callfavs.txt) echo "/var/lib/connect-lookup/panel/$(basename "$f")" ;;
           *.ini) echo "$ldir/$(basename "$f")" ;;
         esac
       done > "$FIRST/where.txt"
@@ -1051,7 +1277,7 @@ if [ "$MODE" = uninstall ]; then
     systemctl reload apache2 >/dev/null 2>&1
   fi
   if [ -d "$WEB" ]; then
-    for f in favorites.ini descriptions.txt info.json changes.txt acks.txt info.json.tmp; do rm -f -- "/var/www/html/favorites-sync/$f"; done
+    for f in favorites.ini descriptions.txt info.json changes.txt acks.txt appusers.txt appchanges.txt appacks.txt info.json.tmp; do rm -f -- "/var/www/html/favorites-sync/$f"; done
     rmdir "$WEB" 2>/dev/null && note "removed $WEB"
   fi
   if [ "$PUTBACK" = 1 ]; then
@@ -1115,7 +1341,7 @@ else
 fi
 
 # the favorites list AllScan / StumpyWare use (the same search the sync program does)
-TMPBIN=$(mktemp); emit_bin | sed "s/0.2.5/$VERSION/" > "$TMPBIN"
+TMPBIN=$(mktemp); emit_bin | sed "s/0.2.6/$VERSION/" > "$TMPBIN"
 TMPCONF=$(mktemp)
 trap 'rm -f -- "$TMPBIN" "$TMPCONF"' EXIT
 STATUS=$(FS_CONF=$TMPCONF bash "$TMPBIN" --status 2>/dev/null)
@@ -1212,6 +1438,12 @@ else
   say "  - If two nodes change the same favorite at the same time, the main node wins."
   say "  - If main node $MASTER is off or out of reach, nothing is changed here."
 fi
+if [ -d /var/lib/connect-lookup/panel ]; then
+  say "  - StumpyWare's App Users callsigns are synced too. The first time, the callsigns of"
+  say "    all your nodes are put together (none are removed). After that, add or remove one"
+  say "    on ANY node and all of them get the change."
+  sed -n 's/^App Users only/    App Users only/p' <<<"$PREVIEW"
+fi
 say "  - How often: it checks $([ "$EVERY" = daily ] && echo 'once every 24 hours' || echo 'once an hour'), and 2 minutes after the node starts."
 say "    Each check takes about a second and reads one tiny file (about 250 bytes)."
 say "    Nothing runs between checks. To sync right away:  sudo favorites-sync --now"
@@ -1248,7 +1480,7 @@ for f in "$LIST" "$INUSE"; do
   [ -n "$f" ] && [ -f "$f" ] && cp -p "$f" "$BK/install-$STAMP/" && printf '%s\n' "$f" >> "$BK/install-$STAMP/where.txt" && note "saved your list as it is now: $BK/install-$STAMP/$(basename "$f")"
 done
 [ -f "$LIST" ] || printf '%s\n' "$LIST" > "$BK/install-$STAMP/made.txt"   # a list file this install makes (taken away by --put-back)
-for f in /var/lib/connect-lookup/panel/favorites-file.txt /var/lib/connect-lookup/panel/favorites-desc.txt; do
+for f in /var/lib/connect-lookup/panel/favorites-file.txt /var/lib/connect-lookup/panel/favorites-desc.txt /var/lib/connect-lookup/panel/callfavs.txt; do
   [ -f "$f" ] && cp -p "$f" "$BK/install-$STAMP/" && printf '%s\n' "$f" >> "$BK/install-$STAMP/where.txt"
 done
 CHANGED=1

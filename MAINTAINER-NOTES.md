@@ -17,6 +17,12 @@ bash tools/build-installer.sh
 bash tests/test-sync.sh
 ```
 
+```
+bash tests/test-appusers.sh
+```
+
+The second one is for the App Users list. They can run at the same time.
+
 It runs a fake main node and a fake other node in a temp folder (the main node's shared
 folder is served on 127.0.0.1) and changes nothing on the machine. It needs `php` and
 `python3`.
@@ -32,9 +38,11 @@ folder is served on 127.0.0.1) and changes nothing on the machine. It needs `php
 ## Rules this project keeps
 
 - Never edit `rpt.conf`, or AllScan's or StumpyWare's program files. The only thing it
-  changes is the favorites list itself (and StumpyWare's `favorites-desc.txt`), and only
+  changes is the favorites list itself (and StumpyWare's `favorites-desc.txt` and `callfavs.txt`), and only
   on nodes that are not the main node, always after a backup.
 - Find the list the way AllScan and StumpyWare do (see README, *Which list file it uses*).
+- `callfavs.txt` (App Users) is only written while holding StumpyWare's own lock, `cf.lock` in the
+  same folder. That lock file must stay openable by `www-data`.
 - Never write AllScan's `favorites-Sample.ini`.
 - Keep the list's owner and mode (AllScan needs it writable by `www-data`).
 - Every file the installer writes has the line `favorites-sync-installer-v1` where it can,
