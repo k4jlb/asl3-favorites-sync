@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.6 (2026-12-30)
+
+Update the main node first, then the others. Until the main node has it, the App Users lists stay as they are.
+
+- **App Users are synced too.** The callsigns in StumpyWare's App Users box (StumpyWare 1.9.0 and
+  newer) now sync at the same time as the favorites. Add or remove one on any node and all nodes get it.
+- **The first time, the lists of all nodes are put together.** Nothing is removed.
+- Same safety as the favorites: a backup before every change, `--restore`, and STOPPED with
+  `--undo-deletes` / `--allow-deletes` when many callsigns are gone at once. A missing file is not
+  taken as "all deleted".
+- The box holds at most 40 callsigns (StumpyWare's limit). One that does not fit is named in the result.
+- Names and towns are not synced; each node looks them up by itself.
+- Nodes without StumpyWare, or with an older one, work as before.
+
 ## 0.2.5 (2026-12-26)
 
 Update the main node first, then the others.
